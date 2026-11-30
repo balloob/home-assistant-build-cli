@@ -57,7 +57,7 @@ func parseDashboardPatch(f *dashboardPatchFlags) (dashboardpatch.Options, error)
 		return opts, client.NewError("PRECONDITION_REQUIRED", "Apply requires --if-match from a dashboard patch --plan result.")
 	}
 	if f.input.Data != "" && f.input.File != "" {
-		return opts, fmt.Errorf("provide only one of --data or --file")
+		return opts, inputErrorf("provide only one of --data or --file")
 	}
 	if f.input.Data != "" || f.input.File != "" {
 		merge, err := input.ParseInputExact(f.input.Data, f.input.File, f.input.Format)
@@ -69,11 +69,11 @@ func parseDashboardPatch(f *dashboardPatchFlags) (dashboardpatch.Options, error)
 	for _, set := range f.set {
 		path, raw, ok := strings.Cut(set, "=")
 		if !ok {
-			return opts, fmt.Errorf("invalid --set: expected /field=JSON")
+			return opts, inputErrorf("invalid --set: expected /field=JSON")
 		}
 		var value any
 		if err := input.DecodeJSONExact([]byte(raw), &value); err != nil {
-			return opts, fmt.Errorf("invalid --set JSON value")
+			return opts, inputErrorf("invalid --set JSON value")
 		}
 		opts.Spec.Edits = append(opts.Spec.Edits, dashboardpatch.Edit{Path: path, Value: value})
 	}
@@ -81,7 +81,7 @@ func parseDashboardPatch(f *dashboardPatchFlags) (dashboardpatch.Options, error)
 		opts.Spec.Edits = append(opts.Spec.Edits, dashboardpatch.Edit{Path: path, Remove: true})
 	}
 	if len(opts.Spec.Merge) == 0 && len(opts.Spec.Edits) == 0 {
-		return opts, fmt.Errorf("provide a nonempty patch via --data, --file, --set, or --remove")
+		return opts, inputErrorf("provide a nonempty patch via --data, --file, --set, or --remove")
 	}
 	return opts, nil
 }

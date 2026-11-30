@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/home-assistant/hab/auth"
 	"github.com/home-assistant/hab/client"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 func TestExecutableName(t *testing.T) {
@@ -120,7 +122,7 @@ func TestClassifyErrorTimeoutByType(t *testing.T) {
 	}
 }
 
-func TestClassifyErrorInputAndTimeoutCodes(t *testing.T) {
+func TestClassifyErrorFlagPrefix(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want string
@@ -128,8 +130,6 @@ func TestClassifyErrorInputAndTimeoutCodes(t *testing.T) {
 		{fmt.Errorf("--port is required"), client.ErrCodeInputError},
 		{fmt.Errorf("--timeout must be positive"), client.ErrCodeInputError},
 		{fmt.Errorf("failed to load dashboard"), client.ErrCodeUnknownError},
-		// Home Assistant's WebSocket API reports a timeout in lowercase.
-		{&client.APIError{Code: "timeout", Message: "Timed out"}, client.ErrCodeTimeout},
 	} {
 		if code, _, _ := classifyError(tc.err); code != tc.want {
 			t.Errorf("classifyError(%q) = %s, want %s", tc.err, code, tc.want)
@@ -137,13 +137,43 @@ func TestClassifyErrorInputAndTimeoutCodes(t *testing.T) {
 	}
 }
 
-func TestAsInputError(t *testing.T) {
-	cobraErr := errors.New("accepts 1 arg(s), received 0")
-	if code, msg, _ := classifyError(asInputError(cobraErr, false)); code != client.ErrCodeInputError || msg != cobraErr.Error() {
-		t.Fatalf("error before the command ran = %s %q", code, msg)
+// Cobra's checks and a command's own flag checks are input errors; once a
+// command has started, its other errors keep their codes.
+func TestRunRootErrorCodes(t *testing.T) {
+	for _, name := range []string{"HAB_URL", "HAB_TOKEN", "HAB_REFRESH_TOKEN", "SUPERVISOR_TOKEN"} {
+		t.Setenv(name, "")
 	}
-	if code, _, _ := classifyError(asInputError(cobraErr, true)); code != client.ErrCodeUnknownError {
-		t.Fatalf("error from a running command = %s", code)
+	useLoginManager(t, auth.NewManager(t.TempDir()))
+	for _, name := range []string{"text", "json"} {
+		previous := viper.Get(name)
+		t.Cleanup(func() { viper.Set(name, previous) })
+	}
+	// Executing adds cobra's default commands, which other tests don't expect.
+	before := rootCmd.Commands()
+	t.Cleanup(func() {
+		for _, added := range rootCmd.Commands() {
+			if !slices.Contains(before, added) {
+				rootCmd.RemoveCommand(added)
+			}
+		}
+		commandStarted = false
+		rootCmd.SetArgs(nil)
+	})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"app", "list", "--bogus"}, client.ErrCodeInputError},
+		{[]string{"app", "install"}, client.ErrCodeInputError},
+		{[]string{"category", "list"}, client.ErrCodeInputError},
+		{[]string{"todo", "update", "todo.x", "item"}, client.ErrCodeInputError},
+		{[]string{"app", "logs", "core_mosquitto"}, client.ErrCodeAuthRequired},
+	} {
+		commandStarted = false
+		rootCmd.SetArgs(tc.args)
+		if code, msg, _ := classifyError(runRoot()); code != tc.want {
+			t.Errorf("%v: %s %q, want %s", tc.args, code, msg, tc.want)
+		}
 	}
 }
 

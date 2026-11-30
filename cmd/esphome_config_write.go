@@ -54,7 +54,7 @@ func runESPHomeConfigWrite(cmd *cobra.Command, args []string) error {
 		}
 		content = string(data)
 	default:
-		return fmt.Errorf("provide YAML content via --data or --file")
+		return inputErrorf("provide YAML content via --data or --file")
 	}
 
 	esClient, err := getESPHomeClient()

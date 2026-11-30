@@ -281,7 +281,7 @@ func runBadgeStyleCreate(cmd *cobra.Command, cfg DashboardResourceConfig, urlPat
 			badgeConfig = entityVal
 		}
 	} else {
-		return fmt.Errorf("%s configuration required (use --data, --file, or --entity)", name)
+		return inputErrorf("%s configuration required (use --data, --file, or --entity)", name)
 	}
 
 	ws, err := getWSClient()

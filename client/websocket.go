@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,16 +70,20 @@ func (c *WebSocketClient) Connect() error {
 
 // ConnectContext bounds dialing and authentication, including a silent peer.
 func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
+	var readDeadline time.Time // set once the dial succeeds
 	defer func() {
 		if err == nil {
 			return
 		}
+		// The dialer and the reads below stop at these deadlines, sometimes
+		// just before ctx.Err() reports the context's one.
+		now := time.Now()
 		if ctx.Err() != nil {
 			err = ctx.Err()
-		} else if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
-			// The dialer and the reads below stop at the context's deadline,
-			// sometimes just before ctx.Err() reports it.
+		} else if d, ok := ctx.Deadline(); ok && !now.Before(d) {
 			err = context.DeadlineExceeded
+		} else if !readDeadline.IsZero() && !now.Before(readDeadline) {
+			err = &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("Home Assistant did not finish the WebSocket login within %s", c.Timeout), Category: "timeout", Retryable: true, Transport: "websocket"}
 		}
 	}()
 	dialer := websocket.Dialer{
@@ -103,14 +108,14 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 			_ = conn.Close()
 		}
 	}()
-	deadline := time.Now().Add(c.Timeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
+	readDeadline = time.Now().Add(c.Timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(readDeadline) {
+		readDeadline = d
 	}
-	if err := conn.SetReadDeadline(deadline); err != nil {
+	if err := conn.SetReadDeadline(readDeadline); err != nil {
 		return err
 	}
-	if err := conn.SetWriteDeadline(deadline); err != nil {
+	if err := conn.SetWriteDeadline(readDeadline); err != nil {
 		return err
 	}
 	stop := context.AfterFunc(ctx, func() {
@@ -480,6 +485,10 @@ func wsResponseError(resp *WSMessage) *APIError {
 			code = resp.Error.Code
 		}
 		errMsg = resp.Error.Message
+	}
+	// Home Assistant reports a timeout as lowercase "timeout".
+	if strings.EqualFold(code, ErrCodeTimeout) {
+		return &APIError{Code: ErrCodeTimeout, Message: errMsg, Category: "timeout", Retryable: true, Transport: "websocket"}
 	}
 	return &APIError{Code: code, Message: errMsg, Category: "api", Retryable: false, Transport: "websocket"}
 }

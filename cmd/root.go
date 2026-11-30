@@ -47,7 +47,6 @@ Use 'hab id list <resource>' to discover full IDs and abbreviations.
 
 Start with 'hab guide' for workflow-level guidance optimized for LLM and agent usage.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		commandStarted = true
 		resetExecutionMetadata()
 		text, json, mode, err := determineOutputMode(cmd)
 		if err != nil {
@@ -57,6 +56,15 @@ Start with 'hab guide' for workflow-level guidance optimized for LLM and agent u
 		viper.Set("json", json)
 		noteOutputMode(mode)
 		noteDefaultEnvelope(defaultOperationForCommand(cmd), defaultResourceTypeForCommand(cmd))
+		// Cobra checks these only after this hook; check them first so their
+		// errors count as input errors, like the other flag checks.
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return err
+		}
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return err
+		}
+		commandStarted = true
 
 		// Set log level based on verbose flag
 		if viper.GetBool("verbose") {
@@ -125,19 +133,20 @@ func executableName(arg0 string) string {
 // begun running the command.
 var commandStarted bool
 
-// asInputError marks an error cobra returned before the command ran: an
-// unknown flag, a bad flag value, a missing argument or required flag.
-func asInputError(err error, started bool) error {
-	if started {
-		return err
+// runRoot runs the root command. An error from before the command started
+// is an unknown flag, a bad flag value, or a missing argument or required flag.
+func runRoot() error {
+	err := rootCmd.Execute()
+	if err != nil && !commandStarted {
+		return inputErrorf("%s", err)
 	}
-	return &client.APIError{Code: client.ErrCodeInputError, Message: err.Error(), Category: "input"}
+	return err
 }
 
 // Execute runs the root command
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		code, msg, details := classifyError(asInputError(err, commandStarted))
+	if err := runRoot(); err != nil {
+		code, msg, details := classifyError(err)
 		if viper.GetBool("json") {
 			fmt.Println(output.FormatError(code, msg, details))
 		} else {
@@ -184,10 +193,6 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 			details = map[string]any{}
 		}
 		code := apiErr.Code
-		// Home Assistant's WebSocket API reports a timeout as lowercase "timeout".
-		if strings.EqualFold(code, client.ErrCodeTimeout) {
-			code = client.ErrCodeTimeout
-		}
 		if _, exists := details["category"]; !exists {
 			details["category"] = "api"
 		}

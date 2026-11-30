@@ -119,10 +119,10 @@ func prepareManagementRequest(s managementSpec, f *managementFlags, args []strin
 		}
 		data, err = input.ParseInputExact(f.input.Data, file, f.input.Format)
 		if err != nil || data == nil {
-			return "", nil, fmt.Errorf("invalid JSON/YAML object; use --data or --file (- for stdin)")
+			return "", nil, inputErrorf("invalid JSON/YAML object; use --data or --file (- for stdin)")
 		}
 	} else if s.RequireInput {
-		return "", nil, fmt.Errorf("provide a JSON/YAML object with --data or --file (- for stdin)")
+		return "", nil, inputErrorf("provide a JSON/YAML object with --data or --file (- for stdin)")
 	}
 	if s.Transport == "ws" {
 		for _, key := range []string{"type", "id"} {

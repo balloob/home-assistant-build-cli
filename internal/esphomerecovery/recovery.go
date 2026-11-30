@@ -183,7 +183,11 @@ func run(ctx context.Context, tool string, args []string) (*CommandResult, error
 	if err != nil {
 		// A deadline kills esptool, and its exit status would hide why.
 		if ctx.Err() != nil {
-			return result, fmt.Errorf("esptool did not finish in time: %w", ctx.Err())
+			err := fmt.Errorf("esptool did not finish in time: %w", ctx.Err())
+			if result.Stderr != "" {
+				err = fmt.Errorf("%w; esptool output: %s", err, result.Stderr)
+			}
+			return result, err
 		}
 		if result.Stderr != "" {
 			return result, fmt.Errorf("esptool command failed: %s", result.Stderr)
