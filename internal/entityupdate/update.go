@@ -2,11 +2,14 @@
 package entityupdate
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/home-assistant/hab/client"
 )
 
 // Store is the registry, state, and relationship API needed for an update.
@@ -128,7 +131,9 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		}
 		newID, err := store.EntityRegistryAutomaticEntityID(oldID, overrides)
 		if err != nil {
-			if len(overrides) > 0 {
+			// Home Assistant 2026.11 rejects the overrides key with invalid_format.
+			var apiErr *client.APIError
+			if len(overrides) > 0 && errors.As(err, &apiErr) && apiErr.Code == "invalid_format" {
 				err = fmt.Errorf("%w (Home Assistant before 2026.12 can't use an unsaved name or area: save those first, then request the automatic entity ID alone)", err)
 			}
 			return result, fmt.Errorf("get automatic entity ID: %w", err)
@@ -139,7 +144,7 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		}
 	}
 	if len(params) == 0 {
-		result.Warnings = append(result.Warnings, "The entity ID already matches Home Assistant's automatic entity ID; nothing changed.")
+		result.Warnings = append(result.Warnings, "The entity already matches the request; nothing changed.")
 		result.Verified = !plan
 		return result, nil
 	}
@@ -216,11 +221,21 @@ func planMainEntity(entry map[string]any, opts Options, params map[string]any) e
 	if opts.MainEntity == nil {
 		return nil
 	}
+	original, _ := entry["original_name"].(string)
 	if !*opts.MainEntity {
-		if name, _ := entry["original_name"].(string); name == "" {
+		name, ok := entry["name"].(string)
+		if !ok {
+			name = original
+		}
+		if name != "" {
+			delete(params, "name") // It already has a name of its own; keep it.
+		} else if original == "" {
 			return fmt.Errorf("the integration gives this entity no name, so it stays its device's main entity; set a name instead")
 		}
 		return nil
+	}
+	if original == "" {
+		params["name"] = nil // Without an integration name, no name already makes it the main entity.
 	}
 	if entry["device_id"] == nil {
 		return fmt.Errorf("only an entity with a device can be its device's main entity")

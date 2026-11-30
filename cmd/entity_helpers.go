@@ -69,11 +69,7 @@ func buildDeviceMaps(devices []interface{}) (deviceNames map[string]string, devi
 	for _, d := range devices {
 		if device, ok := d.(map[string]interface{}); ok {
 			deviceID, _ := device["id"].(string)
-			name, _ := device["name"].(string)
-			nameByUser, _ := device["name_by_user"].(string)
-			if nameByUser != "" {
-				deviceNames[deviceID] = nameByUser
-			} else if name != "" {
+			if name := deviceDisplayName(device); name != "" {
 				deviceNames[deviceID] = name
 			}
 			if areaID, _ := device["area_id"].(string); areaID != "" {

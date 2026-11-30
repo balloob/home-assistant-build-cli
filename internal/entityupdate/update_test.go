@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/home-assistant/hab/client"
 )
 
 type fakeStore struct {
@@ -18,8 +20,9 @@ type fakeStore struct {
 	// entry fields added to the default source entry, e.g. device_id
 	entry map[string]any
 	// automatic is the ID returned for an automatic entity ID request
-	automatic string
-	overrides map[string]any
+	automatic    string
+	automaticErr error
+	overrides    map[string]any
 }
 
 func (s *fakeStore) call(name string) error {
@@ -93,6 +96,9 @@ func (s *fakeStore) CategoryRegistryList(scope string) ([]any, error) {
 
 func (s *fakeStore) EntityRegistryAutomaticEntityID(id string, overrides map[string]any) (string, error) {
 	s.overrides = overrides
+	if s.automaticErr != nil {
+		return "", s.automaticErr
+	}
 	return s.automatic, s.call("automatic:" + id)
 }
 
@@ -285,8 +291,10 @@ func TestMainEntity(t *testing.T) {
 		params map[string]any
 	}{
 		{"saves an empty name and uses the device area", Options{MainEntity: boolPtr(true)}, device, map[string]any{"name": "", "area_id": nil}},
-		{"keeps an inherited area", Options{MainEntity: boolPtr(true)}, map[string]any{"device_id": "device"}, map[string]any{"name": ""}},
-		{"restores the integration name", Options{MainEntity: boolPtr(false)}, device, map[string]any{"name": nil}},
+		{"keeps an inherited area", Options{MainEntity: boolPtr(true)}, map[string]any{"device_id": "device", "original_name": "Power"}, map[string]any{"name": ""}},
+		{"saves no name when the integration gives none", Options{MainEntity: boolPtr(true)}, map[string]any{"device_id": "device"}, map[string]any{"name": nil}},
+		{"restores the integration name", Options{MainEntity: boolPtr(false)}, map[string]any{"device_id": "device", "original_name": "Power", "name": ""}, map[string]any{"name": nil}},
+		{"keeps a user name", Options{MainEntity: boolPtr(false)}, device, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeStore{entry: tc.entry}
@@ -306,7 +314,7 @@ func TestMainEntityRejectsBeforeWriting(t *testing.T) {
 	}{
 		{"no device", Options{MainEntity: boolPtr(true)}, nil},
 		{"own area", Options{MainEntity: boolPtr(true), AreaID: stringPtr("kitchen")}, map[string]any{"device_id": "device"}},
-		{"no integration name to restore", Options{MainEntity: boolPtr(false)}, map[string]any{"device_id": "device", "original_name": nil}},
+		{"no integration name to restore", Options{MainEntity: boolPtr(false)}, map[string]any{"device_id": "device", "name": ""}},
 		{"combined with a name", Options{MainEntity: boolPtr(true), Name: stringPtr("Power")}, map[string]any{"device_id": "device"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,12 +334,52 @@ func TestAutomaticEntityID(t *testing.T) {
 	if err != nil || !result.Verified || result.NewEntityID != "switch.kitchen_plug" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	// The ID is generated from the requested name, not the stored one.
-	if !reflect.DeepEqual(store.overrides, map[string]any{"name": ""}) {
-		t.Fatalf("overrides = %#v", store.overrides)
-	}
 	if !reflect.DeepEqual(store.update, map[string]any{"name": "", "new_entity_id": "switch.kitchen_plug"}) || len(result.Related["automation"]) == 0 {
 		t.Fatalf("update = %#v, related = %v", store.update, result.Related)
+	}
+}
+
+// The ID is generated from the requested name and area, not the stored ones.
+func TestAutomaticEntityIDUsesRequestedNameAndArea(t *testing.T) {
+	device := map[string]any{"device_id": "device", "original_name": "Power", "area_id": "office"}
+	for _, tc := range []struct {
+		name      string
+		opts      Options
+		overrides map[string]any
+	}{
+		{"stored values", Options{}, map[string]any{}},
+		{"name and area", Options{Name: stringPtr("Kettle"), AreaID: stringPtr("kitchen")}, map[string]any{"name": "Kettle", "area_id": "kitchen"}},
+		{"main entity drops its own area", Options{MainEntity: boolPtr(true)}, map[string]any{"name": "", "area_id": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{automatic: "switch.new", entry: device}
+			tc.opts.AutomaticEntityID = true
+			if _, err := Run(store, "switch.old", tc.opts, true); err != nil || !reflect.DeepEqual(store.overrides, tc.overrides) {
+				t.Fatalf("overrides = %#v, want %#v; err=%v", store.overrides, tc.overrides, err)
+			}
+		})
+	}
+}
+
+func TestAutomaticEntityIDVersionHint(t *testing.T) {
+	rejected := &client.APIError{Code: "invalid_format", Message: "not a valid option at 'overrides'"}
+	for _, tc := range []struct {
+		name string
+		opts Options
+		err  error
+		hint bool
+	}{
+		{"overrides rejected", Options{Name: stringPtr("Kettle")}, rejected, true},
+		{"other failure", Options{Name: stringPtr("Kettle")}, &client.APIError{Code: "home_assistant_error", Message: "boom"}, false},
+		{"no overrides sent", Options{}, rejected, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.AutomaticEntityID = true
+			_, err := Run(&fakeStore{automaticErr: tc.err}, "switch.old", tc.opts, true)
+			if err == nil || strings.Contains(err.Error(), "2026.12") != tc.hint {
+				t.Fatalf("err = %v, want hint %v", err, tc.hint)
+			}
+		})
 	}
 }
 

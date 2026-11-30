@@ -344,6 +344,15 @@ run_registry_tests() {
         fi
         run_hab entity update input_boolean.renamed_plug --entity-id "$RENAME_OLD_ID" > /dev/null
 
+        # Home Assistant 2026.12 accepts an unsaved name; 2026.11 rejects it and hab explains why.
+        log_test "entity update automatic entity ID with a new name"
+        OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --name "" --automatic-entity-id --plan)
+        if echo "$OUTPUT" | jq -e --arg id "$RENAME_OLD_ID" '(.success and .data.new_entity_id == $id and .data.changes.name.after == null) or (.success == false and (.error.message | contains("2026.12")))' > /dev/null; then
+            pass "entity update automatic entity ID uses the new name or explains the version"
+        else
+            fail "entity update automatic entity ID with a new name: $OUTPUT"
+        fi
+
         log_test "entity update main entity needs a device"
         OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --main-entity --plan)
         if echo "$OUTPUT" | jq -e '.success == false' > /dev/null; then
