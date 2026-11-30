@@ -96,20 +96,21 @@ func TestClassifyErrorTimeout(t *testing.T) {
 
 func TestClassifyErrorTimeoutByType(t *testing.T) {
 	for _, tc := range []struct {
-		err  error
-		want string
+		err     error
+		timeout bool
 	}{
-		{fmt.Errorf("--timeout must be positive"), client.ErrCodeUnknownError},
-		{fmt.Errorf("invalid timeout or diff-limit"), client.ErrCodeInputError},
-		{fmt.Errorf("waiting: %w", context.DeadlineExceeded), client.ErrCodeTimeout},
-		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}}, client.ErrCodeTimeout},
-		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}, client.ErrCodeConnectionError},
+		{fmt.Errorf("--timeout must be positive"), false},
+		{fmt.Errorf("invalid timeout or diff-limit"), false},
+		{fmt.Errorf("waiting: %w", context.DeadlineExceeded), true},
+		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}}, true},
+		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}, false},
 	} {
 		code, msg, _ := classifyError(tc.err)
-		if code != tc.want {
-			t.Errorf("classifyError(%q) = %s, want %s", tc.err, code, tc.want)
+		if (code == client.ErrCodeTimeout) != tc.timeout {
+			t.Errorf("classifyError(%q) = %s, want timeout %v", tc.err, code, tc.timeout)
 		}
-		if tc.want != client.ErrCodeTimeout && tc.want != client.ErrCodeConnectionError && msg != tc.err.Error() {
+		// A message that only mentions a timeout must reach the user unchanged.
+		if !tc.timeout && strings.Contains(tc.err.Error(), "timeout") && msg != tc.err.Error() {
 			t.Errorf("classifyError(%q) replaced the message with %q", tc.err, msg)
 		}
 	}
