@@ -121,7 +121,6 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 		return client.NewError(client.ErrCodeInputError, "--send, --count and --listen need --websocket")
 	}
 	if f.count < 0 || f.listen <= 0 || f.timeout <= 0 {
-		// An APIError, so the word "timeout" is not mistaken for a timed-out request.
 		return client.NewError(client.ErrCodeInputError, "--count must not be negative, and --listen and --timeout must be positive")
 	}
 	header, err := parseAppRequestHeaders(f.headers)
