@@ -664,15 +664,10 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 
 // GetESPHomeClient creates a fully configured ESPHomeClient by resolving the URL.
 // If esphomeURL is set, it is used directly with the optional esphomeSession,
-// and token is a Device Builder session token. Otherwise, it discovers the app
+// and token is a Device Builder session token, empty with a session. Otherwise, it discovers the app
 // via HA with token as the HA access token and creates an ingress session.
 func GetESPHomeClient(esphomeURL, esphomeSession, app, haBaseURL, token string) (*ESPHomeClient, error) {
 	if esphomeURL != "" {
-		// A session means an ingress URL, where it alone authenticates and
-		// Authorization would reach the app.
-		if esphomeSession != "" {
-			token = ""
-		}
 		c := NewESPHomeClient(strings.TrimRight(esphomeURL, "/"), token)
 		c.IngressSession = esphomeSession
 		return c, nil

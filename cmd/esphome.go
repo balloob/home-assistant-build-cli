@@ -61,15 +61,17 @@ func getESPHomeClient() (client.ESPHomeAPI, error) {
 	// HAB_ESPHOME_TOKEN or HA_ACCESS_TOKEN can replace the Home Assistant
 	// token for app discovery. HAB_ESPHOME_URL skips discovery, and the
 	// Device Builder accepts only its own session tokens, so there only
-	// HAB_ESPHOME_TOKEN is sent: never a Home Assistant token.
+	// HAB_ESPHOME_TOKEN is sent, never a Home Assistant token. With
+	// HAB_ESPHOME_SESSION the URL is an ingress URL, where the session alone
+	// authenticates and Authorization would reach the app, so nothing is sent.
 	token := creds.AccessToken
 	switch {
+	case esphomeURL != "" && (esphomeSession != "" || os.Getenv("HAB_ESPHOME_TOKEN") == ""):
+		token = ""
+		noteResolution("esphome_token_source", "none")
 	case os.Getenv("HAB_ESPHOME_TOKEN") != "":
 		token = os.Getenv("HAB_ESPHOME_TOKEN")
 		noteResolution("esphome_token_source", "HAB_ESPHOME_TOKEN")
-	case esphomeURL != "":
-		token = ""
-		noteResolution("esphome_token_source", "none")
 	case os.Getenv("HA_ACCESS_TOKEN") != "":
 		token = os.Getenv("HA_ACCESS_TOKEN")
 		noteResolution("esphome_token_source", "HA_ACCESS_TOKEN")

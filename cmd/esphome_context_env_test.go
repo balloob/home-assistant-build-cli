@@ -79,6 +79,9 @@ func TestESPHomeURLGetsOnlyItsOwnToken(t *testing.T) {
 			if got := api.(*client.ESPHomeClient).Token; got != tc.want {
 				t.Errorf("token = %q, want %q", got, tc.want)
 			}
+			if source := getExecutionMetadata()["resolved_inputs"].(map[string]any)["esphome_token_source"]; (source == "none") != (tc.want == "") {
+				t.Errorf("token source = %v, but token = %q", source, tc.want)
+			}
 		})
 	}
 }
@@ -116,8 +119,14 @@ func TestESPHomeDiscoveryTokenOverrides(t *testing.T) {
 			if _, err := getESPHomeClient(); err == nil {
 				t.Fatal("expected discovery to stop at authentication")
 			}
-			if got := <-tokens; got != tc.want {
-				t.Errorf("discovery token = %v, want %q", got, tc.want)
+			// The server records the token before refusing it.
+			select {
+			case got := <-tokens:
+				if got != tc.want {
+					t.Errorf("discovery token = %v, want %q", got, tc.want)
+				}
+			default:
+				t.Fatal("discovery never authenticated")
 			}
 		})
 	}
