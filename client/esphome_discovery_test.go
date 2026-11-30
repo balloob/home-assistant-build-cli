@@ -67,7 +67,7 @@ func TestDiscoverESPHomeIngressPicksApp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.URL != server.URL+"/api/hassio_ingress/"+tt.want || info.Session != "session-token" {
+			if info.URL != server.URL+"/api/hassio_ingress/"+tt.want+"/" || info.Session != "session-token" {
 				t.Fatalf("got %+v, want app %s", info, tt.want)
 			}
 		})

@@ -640,8 +640,8 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 			continue
 		}
 
-		ingressURL := base + info.ingressPath
-		log.WithField("url", ingressURL).Debug("Discovered ESPHome ingress URL")
+		url := ingressURL(base, info.ingressPath)
+		log.WithField("url", url).Debug("Discovered ESPHome ingress URL")
 		session, err := createIngressSession(ws)
 		if err != nil {
 			return nil, err
@@ -649,7 +649,7 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 		if len(stopped) > 0 {
 			log.Warnf("Using ESPHome app %s; not running: %s", slug, strings.Join(stopped, ", "))
 		}
-		return &AppIngress{URL: ingressURL, Session: session}, nil
+		return &AppIngress{URL: url, Session: session}, nil
 	}
 
 	if len(stopped) > 0 {

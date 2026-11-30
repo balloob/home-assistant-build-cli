@@ -25,6 +25,8 @@ type AppIngress struct {
 	Session string
 }
 
+func ingressURL(base, path string) string { return strings.TrimRight(base+path, "/") + "/" }
+
 // AppResponse is an app's answer to an HTTP request through ingress.
 type AppResponse struct {
 	Status   int
@@ -42,7 +44,7 @@ type AppWSMessage struct {
 // AppWSResult is what an app sent before hab stopped listening.
 type AppWSResult struct {
 	Messages    []AppWSMessage
-	StoppedBy   string // "count", "listen_timeout" or "closed"
+	StoppedBy   string // "count", "listen_timeout", "too_large" or "closed"
 	CloseCode   int    // set when the app closed the connection with a close frame
 	CloseReason string
 }
@@ -125,7 +127,7 @@ func DiscoverAppIngress(baseURL, token, slug string) (*AppIngress, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &AppIngress{URL: strings.TrimRight(base+app.ingressPath, "/") + "/", Session: session}, nil
+	return &AppIngress{URL: ingressURL(base, app.ingressPath), Session: session}, nil
 }
 
 // Ingress forwards every request header to the app, including Authorization,
@@ -223,6 +225,8 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 			switch {
 			case errors.As(err, &netErr) && netErr.Timeout():
 				result.StoppedBy = "listen_timeout"
+			case errors.Is(err, websocket.ErrReadLimit):
+				result.StoppedBy = "too_large"
 			case errors.As(err, &closeErr):
 				result.StoppedBy, result.CloseCode, result.CloseReason = "closed", closeErr.Code, closeErr.Text
 			default:

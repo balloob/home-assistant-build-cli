@@ -151,6 +151,7 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 		{"demo", "/", "-X", "TRACE"},
 		{"demo", "/", "-H", "Authorization"},
 		{"demo", "/", "-H", "X-Bad\r\nInjected: 1"},
+		{"demo", "/", "-X", "POST", "-H", "X-Bad: a\x01b"},
 		{"demo", "/", "--send", "x"},
 		{"demo", "/", "--listen", "1s"},
 		{"demo", "/", "--websocket", "-d", "{}"},
@@ -165,6 +166,10 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 	out, err := executeAppTest(t, newAppRequestCommand(), "demo", "/api/x", "-X", "POST", "-d", `{"password":"private-value","n":1}`, "-H", "Authorization: Bearer private-value", "--plan")
 	if err != nil || strings.Contains(out, "private-value") || !strings.Contains(out, `"would_change": true`) || !strings.Contains(out, `"n": 1`) {
 		t.Fatalf("unsafe POST plan: %s, %v", out, err)
+	}
+	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/api/x?apikey=private-value&n=1", "--plan")
+	if err != nil || strings.Contains(out, "private-value") || !strings.Contains(out, "n=1") {
+		t.Fatalf("query credential in plan: %s, %v", out, err)
 	}
 	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/api/x", "-X", "DELETE", "--dry-run")
 	if err != nil || !strings.Contains(out, `"requires_confirmation": true`) {

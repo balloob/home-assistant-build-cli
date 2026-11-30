@@ -705,11 +705,11 @@ hab app restart core_mosquitto --force
 hab app stop core_mosquitto --force
 hab app update core_mosquitto
 hab app uninstall core_mosquitto --force
-hab app request ccab4aaf_frigate /api/stats
-hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2
+hab app request ccab4aaf_frigate /api/stats --json
+hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2 --json
 ```
 
-`hab app request` sends an HTTP request or opens a WebSocket to an app through Home Assistant ingress, for apps whose API is only reachable there. The ingress session stays internal and the Home Assistant token is not sent to the app.
+`hab app request` sends an HTTP request or opens a WebSocket to an app through Home Assistant ingress, for apps whose API is only reachable there. The ingress session stays internal and the Home Assistant token is not sent to the app. Use `--json` to read nested bodies in full.
 
 All app changes support `--plan` and `--dry-run`. Stop, restart, and uninstall require confirmation; use `--force` in scripts. Uninstall preserves the app configuration directory unless you add `--remove-config`.
 

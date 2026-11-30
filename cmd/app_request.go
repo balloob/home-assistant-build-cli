@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,9 +15,8 @@ import (
 	"github.com/home-assistant/hab/internal/redact"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
+	"golang.org/x/net/http/httpguts"
 )
-
-var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 type appRequestFlags struct {
 	method, data        string
@@ -51,8 +49,8 @@ DELETE asks for confirmation; pass --force to skip it.
 app sends until --count messages arrive, --listen elapses, or the app closes
 the connection.
 
-Bodies and messages over 10 MiB are not shown. Text output shortens nested
-JSON; use --json to read a body in full.`,
+A body over 10 MiB is not shown, and a WebSocket message over 10 MiB ends the
+connection. Text output shortens nested JSON; use --json to read a body in full.`,
 		Example: `  hab app request ccab4aaf_frigate /api/stats
   hab app request a0d7b954_adguard /control/status
   hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
@@ -102,12 +100,12 @@ func parseAppRequestHeaders(values []string) (http.Header, error) {
 	header := http.Header{}
 	for _, value := range values {
 		name, content, ok := strings.Cut(value, ":")
-		name = strings.TrimSpace(name)
+		name, content = strings.TrimSpace(name), strings.TrimSpace(content)
 		// Values are not echoed: they often carry credentials.
-		if !ok || !headerNamePattern.MatchString(name) || strings.ContainsAny(content, "\r\n") {
+		if !ok || !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(content) {
 			return nil, fmt.Errorf("invalid --header; use 'Name: value'")
 		}
-		header.Add(name, strings.TrimSpace(content))
+		header.Add(name, content)
 	}
 	return header, nil
 }
@@ -134,6 +132,7 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	changes := len(f.send) > 0 || (!f.websocket && !slices.Contains([]string{"GET", "HEAD", "OPTIONS"}, method))
 	textMode := getTextMode()
 
+	shownPath := planPath(path)
 	if planRequested(f.plan, f.dryRun) {
 		inputs := map[string]any{"headers": appHeaderMap(header)}
 		steps := []string{fmt.Sprintf("Open an ingress session for app %s.", slug)}
@@ -143,17 +142,17 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 				sends[i] = planMessage(message)
 			}
 			inputs["send"] = sends
-			steps = append(steps, fmt.Sprintf("Open a WebSocket to %s, send %d message(s), and collect messages for up to %s.", path, len(f.send), f.listen))
+			steps = append(steps, fmt.Sprintf("Open a WebSocket to %s, send %d message(s), and collect messages for up to %s.", shownPath, len(f.send), f.listen))
 		} else {
 			inputs["method"] = method
 			if f.data != "" {
 				inputs["data"] = planMessage(f.data)
 			}
-			steps = append(steps, fmt.Sprintf("Send %s %s to the app.", method, path))
+			steps = append(steps, fmt.Sprintf("Send %s %s to the app.", method, shownPath))
 		}
 		printMutationPlan(MutationPlan{
 			WouldChange:          changes,
-			Target:               map[string]any{"slug": slug, "path": path},
+			Target:               map[string]any{"slug": slug, "path": shownPath},
 			Inputs:               inputs,
 			Steps:                steps,
 			RequiresConfirmation: method == http.MethodDelete && !f.force,
@@ -161,7 +160,7 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 		return nil
 	}
 	if method == http.MethodDelete {
-		if err := confirmAction(f.force, fmt.Sprintf("Send DELETE %s to app %s?", path, slug), "app request"); err != nil {
+		if err := confirmAction(f.force, fmt.Sprintf("Send DELETE %s to app %s?", shownPath, slug), "app request"); err != nil {
 			return err
 		}
 	}
@@ -198,8 +197,10 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	}
 
 	response, err := ingress.Request(method, path, header, []byte(f.data))
-	if err != nil {
-		return unknownAppRequestOutcome(err, changes)
+	if err != nil && changes {
+		return managementMutationError(err)
+	} else if err != nil {
+		return err
 	}
 	body := decodeAppBody(response.Body, false)
 	if response.TooLarge {
@@ -263,18 +264,19 @@ func planMessage(message string) any {
 	return value
 }
 
-// unknownAppRequestOutcome marks a failed request that may have reached the
-// app, so a caller does not blindly repeat a change.
-func unknownAppRequestOutcome(err error, changes bool) error {
-	code, message, _ := classifyError(err)
-	if !changes || (code != client.ErrCodeTimeout && code != client.ErrCodeConnectionError) {
-		return err
+// planPath hides query parameters that carry credentials, such as ?apikey=,
+// wherever a plan or prompt shows the path.
+func planPath(path string) string {
+	base, query, ok := strings.Cut(path, "?")
+	if !ok {
+		return path
 	}
-	return &client.APIError{
-		Code:         code,
-		Message:      "The app may have received the request before it failed; its outcome is unknown. Check the app's state before retrying.",
-		Category:     "unknown_outcome",
-		Details:      map[string]any{"retryable": false, "cause": message},
-		SuggestedFix: "Read the affected resource with a GET request before retrying.",
+	params := strings.Split(query, "&")
+	for i, param := range params {
+		name, _, _ := strings.Cut(param, "=")
+		if key, err := url.QueryUnescape(name); err == nil && redact.Sensitive(key) {
+			params[i] = name + "=" + redact.Hidden
+		}
 	}
+	return base + "?" + strings.Join(params, "&")
 }

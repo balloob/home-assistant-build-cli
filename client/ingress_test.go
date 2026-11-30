@@ -160,6 +160,9 @@ func TestAppIngressWebSocket(t *testing.T) {
 			if err != nil {
 				return
 			}
+			if string(message) == "big" {
+				_ = conn.WriteMessage(websocket.TextMessage, make([]byte, MaxAppResponseBytes+1))
+			}
 			if string(message) == "bye" {
 				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "bye"))
 				return
@@ -183,6 +186,10 @@ func TestAppIngressWebSocket(t *testing.T) {
 	result, err = ingress.WebSocket("/ws", nil, []string{"bye"}, 0, time.Minute)
 	if err != nil || result.StoppedBy != "closed" || result.CloseCode != websocket.ClosePolicyViolation || result.CloseReason != "bye" {
 		t.Fatalf("close: %+v, %v", result, err)
+	}
+	result, err = ingress.WebSocket("/ws", nil, []string{"big"}, 0, time.Minute)
+	if err != nil || result.StoppedBy != "too_large" {
+		t.Fatalf("oversized message: %+v, %v", result, err)
 	}
 	if _, err := ingress.WebSocket("/missing", nil, nil, 0, time.Second); err == nil || !strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "token-demo") {
 		t.Fatalf("refused upgrade: %v", err)
