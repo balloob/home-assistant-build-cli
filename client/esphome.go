@@ -600,11 +600,16 @@ type ESPHomeIngressInfo struct {
 	Session string
 }
 
-// DiscoverESPHomeIngress uses the HA WebSocket API to find the ESPHome addon
+// knownESPHomeApps are the app slugs discovery tries, in order: the official
+// stable, beta and dev releases, then the community app.
+var knownESPHomeApps = []string{"5c53de3b_esphome", "5c53de3b_esphome-beta", "5c53de3b_esphome-dev", "a0d7b954_esphome"}
+
+// DiscoverESPHomeIngress uses the HA WebSocket API to find the ESPHome app
 // and returns its ingress URL and a valid session token.
 // This works with long-lived access tokens.
-// baseURL is the HA instance URL, token is the HA access token.
-func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) {
+// baseURL is the HA instance URL, token is the HA access token. app is the
+// app slug to use; when empty, the first running app of knownESPHomeApps is used.
+func DiscoverESPHomeIngress(baseURL, token, app string) (*ESPHomeIngressInfo, error) {
 	base := strings.TrimRight(baseURL, "/")
 
 	// Use WebSocket API to query Supervisor addon info.
@@ -616,11 +621,15 @@ func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) 
 	}
 	defer ws.Close()
 
-	// Known ESPHome addon slugs: official and community
-	slugs := []string{"5c53de3b_esphome", "a0d7b954_esphome"}
+	slugs := knownESPHomeApps
+	if app != "" {
+		slugs = []string{app}
+	}
 
+	var stopped []string
+	reason := "it has no ingress" // why an explicitly selected app was skipped
 	for _, slug := range slugs {
-		log.WithField("slug", slug).Debug("Trying ESPHome addon slug via WebSocket")
+		log.WithField("slug", slug).Debug("Trying ESPHome app slug via WebSocket")
 
 		result, err := ws.SendCommand("supervisor/api", map[string]any{
 			"endpoint": fmt.Sprintf("/addons/%s/info", slug),
@@ -628,6 +637,7 @@ func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) 
 		})
 		if err != nil {
 			log.WithError(err).Debug("Supervisor API call failed for slug")
+			reason = err.Error()
 			continue
 		}
 
@@ -637,9 +647,16 @@ func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) 
 			continue
 		}
 
+		// The Supervisor also answers for store apps that are not installed, with no version.
+		if version, _ := data["version"].(string); version == "" {
+			reason = "it is not installed"
+			continue
+		}
+
 		state, _ := data["state"].(string)
 		if state != "started" && state != "" {
-			return nil, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("ESPHome addon is installed but not running (state: %s)", state)}
+			stopped = append(stopped, fmt.Sprintf("%s (state: %s)", slug, state))
+			continue
 		}
 
 		ingressPath, _ := data["ingress_url"].(string)
@@ -672,6 +689,9 @@ func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) 
 		}
 
 		log.Debug("Created ingress session successfully")
+		if len(stopped) > 0 {
+			log.Warnf("Using ESPHome app %s; not running: %s", slug, strings.Join(stopped, ", "))
+		}
 
 		return &ESPHomeIngressInfo{
 			URL:     ingressURL,
@@ -679,13 +699,19 @@ func DiscoverESPHomeIngress(baseURL, token string) (*ESPHomeIngressInfo, error) 
 		}, nil
 	}
 
+	if len(stopped) > 0 {
+		return nil, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("ESPHome app is installed but not running: %s", strings.Join(stopped, ", "))}
+	}
+	if app != "" {
+		return nil, &APIError{Code: ErrCodeNotFound, Message: fmt.Sprintf("ESPHome app %s is not available: %s", app, reason)}
+	}
 	return nil, &APIError{Code: ErrCodeNotFound, Message: "ESPHome app not found; set HAB_ESPHOME_URL to the ESPHome Device Builder URL"}
 }
 
 // GetESPHomeClient creates a fully configured ESPHomeClient by resolving the URL.
 // If esphomeURL is set, it is used directly with the optional esphomeSession.
 // Otherwise, auto-discovers via HA and creates an ingress session.
-func GetESPHomeClient(esphomeURL, esphomeSession, haBaseURL, haToken string) (*ESPHomeClient, error) {
+func GetESPHomeClient(esphomeURL, esphomeSession, app, haBaseURL, haToken string) (*ESPHomeClient, error) {
 	if esphomeURL != "" {
 		c := NewESPHomeClient(strings.TrimRight(esphomeURL, "/"), haToken)
 		c.IngressSession = esphomeSession
@@ -693,7 +719,7 @@ func GetESPHomeClient(esphomeURL, esphomeSession, haBaseURL, haToken string) (*E
 	}
 
 	// Auto-discover via HA ingress
-	info, err := DiscoverESPHomeIngress(haBaseURL, haToken)
+	info, err := DiscoverESPHomeIngress(haBaseURL, haToken, app)
 	if err != nil {
 		return nil, err
 	}
