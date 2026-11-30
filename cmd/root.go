@@ -47,6 +47,7 @@ Use 'hab id list <resource>' to discover full IDs and abbreviations.
 
 Start with 'hab guide' for workflow-level guidance optimized for LLM and agent usage.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		commandStarted = true
 		resetExecutionMetadata()
 		text, json, mode, err := determineOutputMode(cmd)
 		if err != nil {
@@ -120,10 +121,23 @@ func executableName(arg0 string) string {
 	return arg0
 }
 
+// commandStarted is set once cobra has accepted the flags and arguments and
+// begun running the command.
+var commandStarted bool
+
+// asInputError marks an error cobra returned before the command ran: an
+// unknown flag, a bad flag value, a missing argument or required flag.
+func asInputError(err error, started bool) error {
+	if started {
+		return err
+	}
+	return &client.APIError{Code: client.ErrCodeInputError, Message: err.Error(), Category: "input"}
+}
+
 // Execute runs the root command
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		code, msg, details := classifyError(err)
+		code, msg, details := classifyError(asInputError(err, commandStarted))
 		if viper.GetBool("json") {
 			fmt.Println(output.FormatError(code, msg, details))
 		} else {
@@ -169,32 +183,36 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 		if details == nil {
 			details = map[string]any{}
 		}
+		code := apiErr.Code
+		// Home Assistant's WebSocket API reports a timeout as lowercase "timeout".
+		if strings.EqualFold(code, client.ErrCodeTimeout) {
+			code = client.ErrCodeTimeout
+		}
 		if _, exists := details["category"]; !exists {
 			details["category"] = "api"
 		}
 		if _, exists := details["suggested_fix"]; !exists {
-			details["suggested_fix"] = defaultSuggestedFixForCode(apiErr.Code)
+			details["suggested_fix"] = defaultSuggestedFixForCode(code)
 		}
 		if _, exists := details["suggested_commands"]; !exists {
-			if commands := defaultSuggestedCommandsForCode(apiErr.Code); len(commands) > 0 {
+			if commands := defaultSuggestedCommandsForCode(code); len(commands) > 0 {
 				details["suggested_commands"] = commands
 			}
 		}
 		if len(details) == 0 {
 			details = nil
 		}
-		return apiErr.Code, apiErr.Message, details
+		return code, apiErr.Message, details
 	}
 
 	// Match the error type, not the word: "--timeout must be positive" is not a timeout.
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return client.ErrCodeTimeout, "Operation timed out.", map[string]any{
-			"category":           "timeout",
-			"retryable":          true,
-			"likely_cause":       "The Home Assistant API did not respond within the configured timeout.",
-			"suggested_fix":      "Retry the command after Home Assistant is responsive.",
-			"suggested_commands": []string{"hab system health --json"},
+		return client.ErrCodeTimeout, "Operation timed out: " + err.Error(), map[string]any{
+			"category":      "timeout",
+			"retryable":     true,
+			"likely_cause":  "The operation did not finish within its time limit.",
+			"suggested_fix": "Retry, or raise --timeout where the command has one. If Home Assistant is slow to answer, check 'hab system health --json'.",
 		}
 	}
 
@@ -225,7 +243,7 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 	}
 
 	lower := strings.ToLower(err.Error())
-	if strings.Contains(lower, "invalid") || strings.Contains(lower, "parse") || strings.Contains(lower, "yaml") || strings.Contains(lower, "json") || strings.Contains(lower, "conflicting") {
+	if strings.HasPrefix(lower, "--") || strings.Contains(lower, "invalid") || strings.Contains(lower, "parse") || strings.Contains(lower, "yaml") || strings.Contains(lower, "json") || strings.Contains(lower, "conflicting") {
 		return client.ErrCodeInputError, err.Error(), map[string]any{
 			"category":      "input",
 			"retryable":     false,

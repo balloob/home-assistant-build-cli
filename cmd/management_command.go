@@ -219,9 +219,6 @@ func managementMutationError(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) {
 		code = client.ErrCodeConnectionError
 	}
-	if strings.EqualFold(code, client.ErrCodeTimeout) {
-		code = client.ErrCodeTimeout
-	}
 	if code != client.ErrCodeTimeout && code != client.ErrCodeCancelled && code != client.ErrCodeConnectionError {
 		return err
 	}

@@ -109,10 +109,41 @@ func TestClassifyErrorTimeoutByType(t *testing.T) {
 		if (code == client.ErrCodeTimeout) != tc.timeout {
 			t.Errorf("classifyError(%q) = %s, want timeout %v", tc.err, code, tc.timeout)
 		}
-		// A message that only mentions a timeout must reach the user unchanged.
+		// A message that only mentions a timeout must reach the user unchanged,
+		// and a real timeout must keep its cause.
 		if !tc.timeout && strings.Contains(tc.err.Error(), "timeout") && msg != tc.err.Error() {
 			t.Errorf("classifyError(%q) replaced the message with %q", tc.err, msg)
 		}
+		if tc.timeout && !strings.Contains(msg, tc.err.Error()) {
+			t.Errorf("classifyError(%q) dropped the cause: %q", tc.err, msg)
+		}
+	}
+}
+
+func TestClassifyErrorInputAndTimeoutCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("--port is required"), client.ErrCodeInputError},
+		{fmt.Errorf("--timeout must be positive"), client.ErrCodeInputError},
+		{fmt.Errorf("failed to load dashboard"), client.ErrCodeUnknownError},
+		// Home Assistant's WebSocket API reports a timeout in lowercase.
+		{&client.APIError{Code: "timeout", Message: "Timed out"}, client.ErrCodeTimeout},
+	} {
+		if code, _, _ := classifyError(tc.err); code != tc.want {
+			t.Errorf("classifyError(%q) = %s, want %s", tc.err, code, tc.want)
+		}
+	}
+}
+
+func TestAsInputError(t *testing.T) {
+	cobraErr := errors.New("accepts 1 arg(s), received 0")
+	if code, msg, _ := classifyError(asInputError(cobraErr, false)); code != client.ErrCodeInputError || msg != cobraErr.Error() {
+		t.Fatalf("error before the command ran = %s %q", code, msg)
+	}
+	if code, _, _ := classifyError(asInputError(cobraErr, true)); code != client.ErrCodeUnknownError {
+		t.Fatalf("error from a running command = %s", code)
 	}
 }
 

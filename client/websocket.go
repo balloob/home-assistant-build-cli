@@ -70,8 +70,15 @@ func (c *WebSocketClient) Connect() error {
 // ConnectContext bounds dialing and authentication, including a silent peer.
 func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 	defer func() {
-		if err != nil && ctx.Err() != nil {
+		if err == nil {
+			return
+		}
+		if ctx.Err() != nil {
 			err = ctx.Err()
+		} else if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+			// The dialer and the reads below stop at the context's deadline,
+			// sometimes just before ctx.Err() reports it.
+			err = context.DeadlineExceeded
 		}
 	}()
 	dialer := websocket.Dialer{
