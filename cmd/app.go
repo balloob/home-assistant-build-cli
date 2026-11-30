@@ -27,7 +27,7 @@ var appSlugPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 func init() {
 	rootCmd.AddCommand(appCmd)
-	appCmd.AddCommand(newAppListCommand(), newAppGetCommand(), newAppConfigureCommand())
+	appCmd.AddCommand(newAppListCommand(), newAppGetCommand(), newAppConfigureCommand(), newAppRequestCommand())
 	for _, operation := range []string{"install", "update", "start", "stop", "restart", "uninstall"} {
 		appCmd.AddCommand(newAppActionCommand(operation))
 	}

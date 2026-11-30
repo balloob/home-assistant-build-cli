@@ -70,6 +70,7 @@ func reviewedEffect(t *testing.T, path, name string) string {
 	t.Helper()
 	management := map[string]string{
 		"hab app logs":                        "read",
+		"hab app request":                     "write",
 		"hab app rebuild":                     "destructive",
 		"hab app refresh":                     "write",
 		"hab app repository add":              "write",

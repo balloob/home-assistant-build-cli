@@ -1,0 +1,169 @@
+package client
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// ingressTestServer fakes Home Assistant: the Supervisor answers app info for
+// apps (slug -> state; "store" for not installed, "no-ingress" for no ingress),
+// and app serves the ingress URL of every app.
+func ingressTestServer(t *testing.T, apps map[string]string, app http.Handler) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/websocket", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if err := testAuthenticate(conn); err != nil {
+			t.Error(err)
+			return
+		}
+		for {
+			var request struct {
+				ID       int    `json:"id"`
+				Endpoint string `json:"endpoint"`
+			}
+			if err := conn.ReadJSON(&request); err != nil {
+				return // client closed the connection
+			}
+			response := map[string]any{"id": request.ID, "type": "result", "success": true}
+			slug := strings.TrimSuffix(strings.TrimPrefix(request.Endpoint, "/addons/"), "/info")
+			switch state, known := apps[slug]; {
+			case request.Endpoint == "/ingress/session":
+				response["result"] = map[string]any{"session": "session-token"}
+			case state == "store":
+				response["result"] = map[string]any{"state": "unknown", "version": nil, "ingress_url": nil}
+			case state == "no-ingress":
+				response["result"] = map[string]any{"state": "started", "version": "1.0", "ingress_url": nil}
+			case known:
+				response["result"] = map[string]any{"state": state, "version": "1.0", "ingress_url": "/api/hassio_ingress/token-" + slug + "/"}
+			default:
+				response["success"] = false
+				response["error"] = map[string]any{"code": "home_assistant_error", "message": "App does not exist"}
+			}
+			if err := conn.WriteJSON(response); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	if app != nil {
+		mux.Handle("/api/hassio_ingress/token-demo/", http.StripPrefix("/api/hassio_ingress/token-demo", app))
+	}
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestDiscoverAppIngress(t *testing.T) {
+	server := ingressTestServer(t, map[string]string{"demo": "started", "stopped": "stopped", "store": "store", "headless": "no-ingress"}, nil)
+	info, err := DiscoverAppIngress(server.URL, "ha-token", "demo")
+	if err != nil || info.URL != server.URL+"/api/hassio_ingress/token-demo/" || info.Session != "session-token" {
+		t.Fatalf("got %+v, %v", info, err)
+	}
+	for slug, want := range map[string]string{
+		"stopped":  "app stopped is not running (state: stopped)",
+		"store":    "app store is not installed",
+		"headless": "app headless has no ingress",
+		"unknown":  "App does not exist",
+	} {
+		if _, err := DiscoverAppIngress(server.URL, "ha-token", slug); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want %q", slug, err, want)
+		}
+	}
+}
+
+func TestAppIngressRequest(t *testing.T) {
+	server := ingressTestServer(t, map[string]string{"demo": "started"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/echo":
+			// The Home Assistant token must never reach the app.
+			if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "theme=dark; ingress_session=session-token" {
+				t.Errorf("unexpected credentials: %v", r.Header)
+			}
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("X-Echo", r.Method+" "+r.URL.RawQuery+" "+r.Header.Get("X-Custom")+" "+string(body))
+			w.WriteHeader(http.StatusAccepted)
+		case "/redirect":
+			http.Redirect(w, r, "/login", http.StatusFound)
+		case "/huge":
+			_, _ = w.Write(make([]byte, MaxAppResponseBytes+1))
+		}
+	}))
+	ingress, err := DiscoverAppIngress(server.URL, "ha-token", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	header := http.Header{"X-Custom": {"1"}, "Cookie": {"theme=dark"}}
+	resp, err := ingress.Request(http.MethodPost, "/echo?a=b", header, []byte(`{"x":1}`))
+	if err != nil || resp.Status != http.StatusAccepted || resp.Header.Get("X-Echo") != `POST a=b 1 {"x":1}` {
+		t.Fatalf("got %+v, %v", resp, err)
+	}
+	if resp, err := ingress.Request(http.MethodGet, "redirect", nil, nil); err != nil || resp.Status != http.StatusFound {
+		t.Fatalf("redirect was followed: %+v, %v", resp, err)
+	}
+	if resp, err := ingress.Request(http.MethodGet, "/huge", nil, nil); err != nil || !resp.TooLarge || resp.Body != nil {
+		t.Fatalf("oversized body was kept: %v", err)
+	}
+}
+
+func TestAppIngressWebSocket(t *testing.T) {
+	server := ingressTestServer(t, map[string]string{"demo": "started"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "ingress_session=session-token" {
+			t.Errorf("unexpected credentials: %v", r.Header)
+		}
+		if r.URL.Path != "/ws" {
+			http.NotFound(w, r)
+			return
+		}
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte("hello"))
+		_ = conn.WriteMessage(websocket.BinaryMessage, []byte{0xff})
+		for {
+			_, message, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if string(message) == "bye" {
+				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "bye"))
+				return
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, message)
+		}
+	}))
+	ingress, err := DiscoverAppIngress(server.URL, "ha-token", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ingress.WebSocket("/ws", nil, []string{"one", "two"}, 3, time.Minute)
+	if err != nil || result.StoppedBy != "count" || len(result.Messages) != 3 || !result.Messages[1].Binary || string(result.Messages[2].Data) != "one" {
+		t.Fatalf("count: %+v, %v", result, err)
+	}
+	result, err = ingress.WebSocket("/ws", nil, nil, 0, 200*time.Millisecond)
+	if err != nil || result.StoppedBy != "listen_timeout" || len(result.Messages) != 2 {
+		t.Fatalf("listen: %+v, %v", result, err)
+	}
+	result, err = ingress.WebSocket("/ws", nil, []string{"bye"}, 0, time.Minute)
+	if err != nil || result.StoppedBy != "closed" || result.CloseCode != websocket.ClosePolicyViolation || result.CloseReason != "bye" {
+		t.Fatalf("close: %+v, %v", result, err)
+	}
+	if _, err := ingress.WebSocket("/missing", nil, nil, 0, time.Second); err == nil || !strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "token-demo") {
+		t.Fatalf("refused upgrade: %v", err)
+	}
+}

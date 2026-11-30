@@ -891,6 +891,23 @@ run_app_tests() {
         else fail "app $operation without Supervisor: $OUTPUT"; fi
     done
 
+    log_test "app request --plan"
+    OUTPUT=$(run_hab app request core_mosquitto /api/stats --method POST --data '{"password":"secret","n":1}' --plan)
+    if echo "$OUTPUT" | jq -e '.success and .data.mode == "plan" and .data.would_change and .data.inputs.method == "POST" and .data.inputs.data.password == "[REDACTED]"' >/dev/null; then
+        pass "app request --plan"
+    else fail "app request --plan: $OUTPUT"; fi
+
+    log_test "app request DELETE without --force"
+    OUTPUT=$(run_hab app request core_mosquitto /api/item --method DELETE)
+    if echo "$OUTPUT" | jq -e '.success == false and .error.code == "CONFIRMATION_REQUIRED"' >/dev/null; then
+        pass "app request DELETE asks for confirmation"
+    else fail "app request DELETE without --force: $OUTPUT"; fi
+
+    log_test "app request without Supervisor"
+    OUTPUT=$(run_hab app request core_mosquitto /api/stats)
+    if echo "$OUTPUT" | jq -e '.success == false and (.error.code | ascii_downcase) == "unknown_command"' >/dev/null; then
+        pass "app request reports that Supervisor is unavailable"
+    else fail "app request without Supervisor: $OUTPUT"; fi
 }
 
 run_management_tests() {

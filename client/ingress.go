@@ -1,0 +1,238 @@
+package client
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+	log "github.com/sirupsen/logrus"
+)
+
+// MaxAppResponseBytes caps how much of an app's HTTP body or WebSocket
+// message hab reads, so a video or log stream cannot exhaust memory.
+const MaxAppResponseBytes = 10 << 20
+
+// AppIngress is the ingress address of a running app and a session that
+// authenticates requests through it. Do not print either: the URL embeds the
+// app's ingress token.
+type AppIngress struct {
+	URL     string // ends with "/"
+	Session string
+}
+
+// AppResponse is an app's answer to an HTTP request through ingress.
+type AppResponse struct {
+	Status   int
+	Header   http.Header
+	Body     []byte // nil when TooLarge
+	TooLarge bool   // the body was larger than MaxAppResponseBytes
+}
+
+// AppWSMessage is one message an app sent over a WebSocket.
+type AppWSMessage struct {
+	Binary bool
+	Data   []byte
+}
+
+// AppWSResult is what an app sent before hab stopped listening.
+type AppWSResult struct {
+	Messages    []AppWSMessage
+	StoppedBy   string // "count", "listen_timeout" or "closed"
+	CloseCode   int    // set when the app closed the connection with a close frame
+	CloseReason string
+}
+
+// appInfo is the part of the Supervisor's app info that ingress needs.
+type appInfo struct {
+	installed   bool
+	state       string
+	ingressPath string
+}
+
+func (a appInfo) running() bool { return a.state == "started" || a.state == "" }
+
+func getAppInfo(ws *WebSocketClient, slug string) (appInfo, error) {
+	result, err := ws.SendCommand("supervisor/api", map[string]any{
+		"endpoint": fmt.Sprintf("/addons/%s/info", slug),
+		"method":   "get",
+	})
+	if err != nil {
+		return appInfo{}, err
+	}
+	data, ok := result.(map[string]any)
+	if !ok {
+		return appInfo{}, errUnexpectedResponse
+	}
+	// The Supervisor also answers for store apps that are not installed, with no version.
+	version, _ := data["version"].(string)
+	state, _ := data["state"].(string)
+	path, _ := data["ingress_url"].(string)
+	if path == "" {
+		path, _ = data["ingress_entry"].(string)
+	}
+	return appInfo{installed: version != "", state: state, ingressPath: path}, nil
+}
+
+// createIngressSession opens a Supervisor ingress session, which
+// authenticates requests through the ingress URL of any app.
+func createIngressSession(ws *WebSocketClient) (string, error) {
+	result, err := ws.SendCommand("supervisor/api", map[string]any{
+		"endpoint": "/ingress/session",
+		"method":   "post",
+	})
+	if err != nil {
+		return "", &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to create ingress session: %s", err)}
+	}
+	data, _ := result.(map[string]any)
+	session, _ := data["session"].(string)
+	if session == "" {
+		return "", &APIError{Code: ErrCodeAPIError, Message: "the Supervisor returned no ingress session"}
+	}
+	log.Debug("Created ingress session successfully")
+	return session, nil
+}
+
+// DiscoverAppIngress finds the ingress URL of a running app and opens an
+// ingress session for it. baseURL is the HA instance URL, token its access token.
+func DiscoverAppIngress(baseURL, token, slug string) (*AppIngress, error) {
+	base := strings.TrimRight(baseURL, "/")
+	// The REST /api/hassio/ proxy often rejects long-lived tokens,
+	// but the WebSocket supervisor/api command works reliably.
+	ws := NewWebSocketClient(base, token)
+	if err := ws.Connect(); err != nil {
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to connect to HA WebSocket: %s", err)}
+	}
+	defer ws.Close()
+
+	app, err := getAppInfo(ws, slug)
+	switch {
+	case err != nil:
+		return nil, err
+	case !app.installed:
+		return nil, &APIError{Code: ErrCodeNotFound, Message: fmt.Sprintf("app %s is not installed", slug)}
+	case !app.running():
+		return nil, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("app %s is not running (state: %s); start it with 'hab app start %s'", slug, app.state, slug)}
+	case app.ingressPath == "":
+		return nil, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("app %s has no ingress, so hab cannot reach its API", slug)}
+	}
+	session, err := createIngressSession(ws)
+	if err != nil {
+		return nil, err
+	}
+	return &AppIngress{URL: strings.TrimRight(base+app.ingressPath, "/") + "/", Session: session}, nil
+}
+
+// Ingress forwards every request header to the app, including Authorization,
+// so only the ingress session authenticates these requests: the Home
+// Assistant token never reaches the app.
+func (a *AppIngress) header(header http.Header) http.Header {
+	h := header.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	cookie := "ingress_session=" + a.Session
+	if existing := h.Get("Cookie"); existing != "" {
+		cookie = existing + "; " + cookie
+	}
+	h.Set("Cookie", cookie)
+	return h
+}
+
+// hideURL removes the ingress URL, which embeds the app's ingress token, from
+// an error message.
+func (a *AppIngress) hideURL(message string) string {
+	_, address, _ := strings.Cut(a.URL, "://")
+	return strings.ReplaceAll(message, address, "<app>/")
+}
+
+// Request sends one HTTP request to the app. path is relative to the app's
+// root, such as "/api/stats", and may carry a query string. Redirects are not
+// followed, so the caller sees them.
+func (a *AppIngress) Request(method, path string, header http.Header, body []byte) (*AppResponse, error) {
+	req, err := http.NewRequest(method, a.URL+strings.TrimPrefix(path, "/"), bytes.NewReader(body))
+	if err != nil {
+		return nil, &APIError{Code: ErrCodeInputError, Message: fmt.Sprintf("invalid request: %s", err)}
+	}
+	req.Header = a.header(header)
+	httpClient := &http.Client{
+		Timeout:       DefaultTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", DefaultTimeout)}
+		}
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: "request to the app failed: " + a.hideURL(err.Error())}
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxAppResponseBytes+1))
+	if err != nil {
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to read the app's response: %s", err)}
+	}
+	if len(data) > MaxAppResponseBytes {
+		return &AppResponse{Status: resp.StatusCode, Header: resp.Header, TooLarge: true}, nil
+	}
+	return &AppResponse{Status: resp.StatusCode, Header: resp.Header, Body: data}, nil
+}
+
+// WebSocket connects to a WebSocket of the app, sends each message as a text
+// frame, then collects what the app sends until it has count messages (0 for
+// no limit), listen elapses, or the app closes the connection.
+func (a *AppIngress) WebSocket(path string, header http.Header, send []string, count int, listen time.Duration) (*AppWSResult, error) {
+	wsURL := a.URL + strings.TrimPrefix(path, "/")
+	if rest, ok := strings.CutPrefix(wsURL, "http"); ok {
+		wsURL = "ws" + rest // http→ws, https→wss
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	conn, resp, err := dialer.Dial(wsURL, a.header(header))
+	if err != nil {
+		if resp != nil {
+			// gorilla keeps up to 1 KiB of the refusal's body.
+			body, _ := io.ReadAll(resp.Body)
+			return nil, &APIError{
+				Code:       ErrCodeAPIError,
+				Message:    fmt.Sprintf("the app refused the WebSocket connection with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))),
+				StatusCode: resp.StatusCode,
+			}
+		}
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: "WebSocket connection to the app failed: " + a.hideURL(err.Error())}
+	}
+	defer conn.Close()
+	conn.SetReadLimit(MaxAppResponseBytes)
+
+	for _, message := range send {
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
+			return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to send a message to the app: %s", err)}
+		}
+	}
+
+	result := &AppWSResult{StoppedBy: "count"}
+	_ = conn.SetReadDeadline(time.Now().Add(listen))
+	for count == 0 || len(result.Messages) < count {
+		kind, data, err := conn.ReadMessage()
+		if err != nil {
+			var netErr net.Error
+			var closeErr *websocket.CloseError
+			switch {
+			case errors.As(err, &netErr) && netErr.Timeout():
+				result.StoppedBy = "listen_timeout"
+			case errors.As(err, &closeErr):
+				result.StoppedBy, result.CloseCode, result.CloseReason = "closed", closeErr.Code, closeErr.Text
+			default:
+				result.StoppedBy, result.CloseReason = "closed", err.Error()
+			}
+			return result, nil
+		}
+		result.Messages = append(result.Messages, AppWSMessage{Binary: kind == websocket.BinaryMessage, Data: data})
+	}
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+	return result, nil
+}
