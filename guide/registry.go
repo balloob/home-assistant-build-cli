@@ -252,6 +252,7 @@ var topicRegistry = []topicDef{
 				"Area, floor, and label updates support live --plan previews, empty optional values to clear, and saved/verified read-back status.",
 				"Preview entity ID changes with entity update --plan; unique_id is preserved and references are not rewritten.",
 				"Use entity update for name, icon, area, labels, aliases, scoped categories, device class, and hidden/disabled status. Omitted fields are preserved; inspect saved and verified in the result.",
+				"Use entity update --main-entity for an entity named after its device, and --automatic-entity-id to regenerate the entity ID from the area, device, and entity name as Home Assistant does.",
 				"Labels and aliases replace their full lists; categories only change specified scopes. Empty scalar overrides and lists clear them; --hidden=false and --disabled=false reverse status overrides.",
 			},
 			VerificationCommands: []string{

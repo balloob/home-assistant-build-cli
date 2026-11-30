@@ -135,6 +135,24 @@ func (c *WebSocketClient) EntityRegistryUpdate(entityID string, params map[strin
 	return c.mergeAndSend("config/entity_registry/update", "entity_id", entityID, params)
 }
 
+// EntityRegistryAutomaticEntityID returns the entity ID Home Assistant would
+// generate for an entity, using overrides (name, area_id) instead of stored values.
+func (c *WebSocketClient) EntityRegistryAutomaticEntityID(entityID string, overrides map[string]interface{}) (string, error) {
+	params := map[string]interface{}{"entity_ids": []string{entityID}}
+	if len(overrides) > 0 {
+		params["overrides"] = map[string]interface{}{entityID: overrides}
+	}
+	result, err := c.sendMapCommand("config/entity_registry/get_automatic_entity_ids", params)
+	if err != nil {
+		return "", err
+	}
+	id, _ := result[entityID].(string)
+	if id == "" {
+		return "", fmt.Errorf("home assistant returned no automatic entity ID for %s", entityID)
+	}
+	return id, nil
+}
+
 // ZoneList returns all zones
 func (c *WebSocketClient) ZoneList() ([]interface{}, error) {
 	return c.sendListCommand("zone/list", nil)

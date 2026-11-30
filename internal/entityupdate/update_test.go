@@ -15,6 +15,11 @@ type fakeStore struct {
 	readBack map[string]any
 	update   map[string]any
 	ack      map[string]any
+	// entry fields added to the default source entry, e.g. device_id
+	entry map[string]any
+	// automatic is the ID returned for an automatic entity ID request
+	automatic string
+	overrides map[string]any
 }
 
 func (s *fakeStore) call(name string) error {
@@ -35,6 +40,9 @@ func (s *fakeStore) EntityRegistryGet(id string) (map[string]any, error) {
 		"area_id": nil, "device_class": nil, "hidden_by": nil, "disabled_by": nil,
 		"labels": []any{"old_label"}, "aliases": []any{"Old alias"},
 		"categories": map[string]any{"script": "keep", "helpers": "old_category"},
+	}
+	for key, value := range s.entry {
+		entry[key] = value
 	}
 	for key, value := range s.update {
 		if key == "categories" {
@@ -81,6 +89,11 @@ func (s *fakeStore) LabelRegistryList() ([]any, error) {
 
 func (s *fakeStore) CategoryRegistryList(scope string) ([]any, error) {
 	return []any{map[string]any{"category_id": scope + "_category"}}, s.call("categories:" + scope)
+}
+
+func (s *fakeStore) EntityRegistryAutomaticEntityID(id string, overrides map[string]any) (string, error) {
+	s.overrides = overrides
+	return s.automatic, s.call("automatic:" + id)
 }
 
 func TestRenamePlanAndApply(t *testing.T) {
@@ -260,5 +273,77 @@ func TestUpdateRequiresFieldsBeforeIO(t *testing.T) {
 	store := &fakeStore{}
 	if _, err := Run(store, "switch.old", Options{}, false); err == nil || len(store.calls) != 0 {
 		t.Fatalf("empty update accepted: err=%v calls=%v", err, store.calls)
+	}
+}
+
+func TestMainEntity(t *testing.T) {
+	device := map[string]any{"device_id": "device", "original_name": "Power", "area_id": "kitchen"}
+	for _, tc := range []struct {
+		name   string
+		opts   Options
+		entry  map[string]any
+		params map[string]any
+	}{
+		{"saves an empty name and uses the device area", Options{MainEntity: boolPtr(true)}, device, map[string]any{"name": "", "area_id": nil}},
+		{"keeps an inherited area", Options{MainEntity: boolPtr(true)}, map[string]any{"device_id": "device"}, map[string]any{"name": ""}},
+		{"restores the integration name", Options{MainEntity: boolPtr(false)}, device, map[string]any{"name": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{entry: tc.entry}
+			result, err := Run(store, "switch.old", tc.opts, false)
+			if err != nil || !result.Verified || !reflect.DeepEqual(store.update, tc.params) {
+				t.Fatalf("update = %#v, want %#v; result=%+v err=%v", store.update, tc.params, result, err)
+			}
+		})
+	}
+}
+
+func TestMainEntityRejectsBeforeWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  Options
+		entry map[string]any
+	}{
+		{"no device", Options{MainEntity: boolPtr(true)}, nil},
+		{"own area", Options{MainEntity: boolPtr(true), AreaID: stringPtr("kitchen")}, map[string]any{"device_id": "device"}},
+		{"no integration name to restore", Options{MainEntity: boolPtr(false)}, map[string]any{"device_id": "device", "original_name": nil}},
+		{"combined with a name", Options{MainEntity: boolPtr(true), Name: stringPtr("Power")}, map[string]any{"device_id": "device"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, plan := range []bool{true, false} {
+				store := &fakeStore{entry: tc.entry}
+				if _, err := Run(store, "switch.old", tc.opts, plan); err == nil || store.update != nil {
+					t.Fatalf("accepted: err=%v update=%v", err, store.update)
+				}
+			}
+		})
+	}
+}
+
+func TestAutomaticEntityID(t *testing.T) {
+	store := &fakeStore{automatic: "switch.kitchen_plug", entry: map[string]any{"device_id": "device", "original_name": "Power"}}
+	result, err := Run(store, "switch.old", Options{AutomaticEntityID: true, MainEntity: boolPtr(true)}, false)
+	if err != nil || !result.Verified || result.NewEntityID != "switch.kitchen_plug" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	// The ID is generated from the requested name, not the stored one.
+	if !reflect.DeepEqual(store.overrides, map[string]any{"name": ""}) {
+		t.Fatalf("overrides = %#v", store.overrides)
+	}
+	if !reflect.DeepEqual(store.update, map[string]any{"name": "", "new_entity_id": "switch.kitchen_plug"}) || len(result.Related["automation"]) == 0 {
+		t.Fatalf("update = %#v, related = %v", store.update, result.Related)
+	}
+}
+
+func TestAutomaticEntityIDAlreadyCurrent(t *testing.T) {
+	for _, plan := range []bool{true, false} {
+		store := &fakeStore{automatic: "switch.old"}
+		result, err := Run(store, "switch.old", Options{AutomaticEntityID: true}, plan)
+		if err != nil || store.update != nil || len(result.Changes) != 0 || result.Verified == plan || *result.Saved {
+			t.Fatalf("result=%+v update=%v err=%v", result, store.update, err)
+		}
+	}
+	if _, err := Run(&fakeStore{}, "switch.old", Options{AutomaticEntityID: true, EntityID: stringPtr("switch.new")}, true); err == nil {
+		t.Fatal("accepted both an entity ID and the automatic entity ID")
 	}
 }

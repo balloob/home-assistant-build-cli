@@ -18,6 +18,12 @@ func newEntityUpdateCommand() *cobra.Command {
 device class, or hidden/disabled status, keeping its unique_id.
 Provide at least one field flag; flags can be combined.
 Empty name, icon, area, or device-class values clear the override.
+--main-entity makes the entity its device's main entity (Home Assistant 2026.11+):
+it has no name of its own, so it shows the device name, and it uses the device's
+area. --main-entity=false restores the name the integration gives it.
+--automatic-entity-id renames the entity to the ID Home Assistant generates from
+the area, device, and entity name. Combining it with a new name or area needs
+Home Assistant 2026.12+; on older versions, save those first.
 Labels and aliases replace the full list; an empty value clears it.
 Repeat --category scope=id to change category assignments; scope= removes one.
 Use --hidden=false or --disabled=false to unhide or enable an entity.
@@ -35,7 +41,8 @@ read back with the requested values and unchanged unique_id) separately.`,
   hab entity update switch.plug_2 --entity-id switch.kitchen_plug --name "Kitchen plug" --icon mdi:power-socket-eu --json
   hab entity update switch.kitchen_plug --area kitchen --labels lighting,downstairs --hidden=false
   hab entity update input_boolean.guest_mode --category helpers=guest_settings
-  hab entity update switch.kitchen_plug --icon ""`,
+  hab entity update switch.kitchen_plug --icon ""
+  hab entity update switch.plug_power --main-entity --automatic-entity-id --plan`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts, err := parseEntityUpdateOptions(cmd)
@@ -66,7 +73,11 @@ read back with the requested values and unchanged unique_id) separately.`,
 	registerMutationPlanFlags(cmd, &plan, &dryRun)
 	mergeSchemaAnnotation(cmd, SchemaAnnotation{
 		SideEffect: "write", Capabilities: []string{"auth", "ws"}, ResourceType: "entity",
-		FlagConstraints: []SchemaFlagConstraint{{Type: "at_least_one", Flags: entityUpdateFieldFlags, Description: "Provide one or more registry fields to update; omitted fields are preserved."}},
+		FlagConstraints: []SchemaFlagConstraint{
+			{Type: "at_least_one", Flags: entityUpdateFieldFlags, Description: "Provide one or more registry fields to update; omitted fields are preserved."},
+			{Type: "one_of", Flags: []string{"entity-id", "automatic-entity-id"}, Description: "Set the new entity ID yourself or let Home Assistant generate it, not both."},
+			{Type: "one_of", Flags: []string{"name", "main-entity"}, Description: "Set a name or make it the device's main entity, not both."},
+		},
 	})
 	return cmd
 }
