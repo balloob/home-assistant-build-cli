@@ -1,6 +1,7 @@
 package client
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -71,5 +72,31 @@ func TestDiscoverESPHomeIngressPicksApp(t *testing.T) {
 				t.Fatalf("got %+v, want app %s", info, tt.want)
 			}
 		})
+	}
+}
+
+// The ingress session alone authenticates through ingress, which forwards
+// Authorization to the app, so the Home Assistant token must not reach it.
+func TestGetESPHomeClientKeepsHATokenFromApp(t *testing.T) {
+	server := ingressTestServer(t, map[string]string{"demo": "started"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "ingress_session=session-token" {
+			t.Errorf("unexpected credentials: %v", r.Header)
+		}
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(map[string]any{"server_version": "1.0", "requires_auth": false})
+		var command map[string]any
+		_ = conn.ReadJSON(&command)
+		_ = conn.WriteJSON(map[string]any{"message_id": command["message_id"], "result": map[string]any{"pong": true}})
+	}))
+	c, err := GetESPHomeClient("", "", "demo", server.URL, "ha-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.call("ping", nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }
