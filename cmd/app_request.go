@@ -23,7 +23,7 @@ type appRequestFlags struct {
 	headers, send       []string
 	websocket           bool
 	count               int
-	listen              time.Duration
+	listen, timeout     time.Duration
 	plan, dryRun, force bool
 }
 
@@ -41,7 +41,8 @@ opens an ingress session for the request and never prints it. The Home
 Assistant token is not sent to the app.
 
 HTTP prints the status, headers and body, with JSON bodies parsed. Redirects
-are not followed. A status of 400 or more fails the command. --data that is
+are not followed. --timeout (default 30s) limits the wait for the answer; a
+change that times out may still complete in the app. A status of 400 or more fails the command. --data that is
 valid JSON is sent as application/json unless --header sets Content-Type.
 DELETE asks for confirmation; pass --force to skip it.
 
@@ -75,6 +76,7 @@ connection. Text output shortens nested JSON; use --json to read a body in full.
 	cmd.Flags().StringArrayVar(&f.send, "send", nil, "WebSocket message to send once connected (repeatable, sent in order)")
 	cmd.Flags().IntVar(&f.count, "count", 0, "Stop listening after this many WebSocket messages (0: no limit)")
 	cmd.Flags().DurationVar(&f.listen, "listen", 5*time.Second, "How long to collect WebSocket messages")
+	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the app's HTTP answer or WebSocket handshake")
 	cmd.Flags().BoolVarP(&f.force, "force", "f", false, "Skip the DELETE confirmation")
 	cmd.MarkFlagsMutuallyExclusive("websocket", "method")
 	cmd.MarkFlagsMutuallyExclusive("websocket", "data")
@@ -116,10 +118,11 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 		return fmt.Errorf("unsupported --method %q; use GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE", f.method)
 	}
 	if !f.websocket && (cmd.Flags().Changed("send") || cmd.Flags().Changed("count") || cmd.Flags().Changed("listen")) {
-		return fmt.Errorf("--send, --count and --listen need --websocket")
+		return client.NewError(client.ErrCodeInputError, "--send, --count and --listen need --websocket")
 	}
-	if f.count < 0 || f.listen <= 0 {
-		return fmt.Errorf("--count must not be negative and --listen must be positive")
+	if f.count < 0 || f.listen <= 0 || f.timeout <= 0 {
+		// An APIError, so the word "timeout" is not mistaken for a timed-out request.
+		return client.NewError(client.ErrCodeInputError, "--count must not be negative, and --listen and --timeout must be positive")
 	}
 	header, err := parseAppRequestHeaders(f.headers)
 	if err != nil {
@@ -173,6 +176,7 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	if err != nil {
 		return err
 	}
+	ingress.Timeout = f.timeout
 	ctx := output.EnvelopeContext{Operation: "request", ResourceType: "app"}
 
 	if f.websocket {

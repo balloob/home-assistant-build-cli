@@ -649,7 +649,7 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 		if len(stopped) > 0 {
 			log.Warnf("Using ESPHome app %s; not running: %s", slug, strings.Join(stopped, ", "))
 		}
-		return &AppIngress{URL: url, Session: session}, nil
+		return &AppIngress{URL: url, Session: session, Timeout: DefaultTimeout}, nil
 	}
 
 	if len(stopped) > 0 {

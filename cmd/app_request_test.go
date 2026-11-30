@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/home-assistant/hab/auth"
@@ -59,6 +60,8 @@ func TestAppRequestHTTP(t *testing.T) {
 			// Drop the connection without an answer.
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			_ = conn.Close()
+		case "/slow":
+			time.Sleep(time.Second)
 		default:
 			http.Error(w, "no such endpoint", http.StatusNotFound)
 		}
@@ -98,6 +101,15 @@ func TestAppRequestHTTP(t *testing.T) {
 	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/broken", "-X", "PUT")
 	if _, _, details := classifyError(err); details["category"] != "unknown_outcome" || details["retryable"] != false {
 		t.Fatalf("failed PUT: %v, %v", err, details)
+	}
+
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/slow", "--timeout", "100ms")
+	if code, message, details := classifyError(err); code != "TIMEOUT" || !strings.Contains(message, "100ms") || details["category"] == "unknown_outcome" {
+		t.Fatalf("slow GET: %s, %s, %v", code, message, details)
+	}
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/slow", "-X", "POST", "--timeout", "100ms")
+	if code, _, details := classifyError(err); code != "TIMEOUT" || details["category"] != "unknown_outcome" {
+		t.Fatalf("slow POST: %s, %v", code, details)
 	}
 }
 
@@ -156,11 +168,17 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 		{"demo", "/", "--listen", "1s"},
 		{"demo", "/", "--websocket", "-d", "{}"},
 		{"demo", "/", "--websocket", "--count", "-1"},
+		{"demo", "/", "--timeout", "0s"},
 		{"demo", "/", "-X", "DELETE"}, // needs confirmation
 	} {
 		if _, err := executeAppTest(t, newAppRequestCommand(), args...); err == nil {
 			t.Errorf("accepted %q", args)
 		}
+	}
+
+	_, err := executeAppTest(t, newAppRequestCommand(), "demo", "/", "--timeout", "0s")
+	if code, message, _ := classifyError(err); code != "INPUT_ERROR" || !strings.Contains(message, "--timeout must be positive") {
+		t.Fatalf("invalid --timeout: %s, %s", code, message)
 	}
 
 	out, err := executeAppTest(t, newAppRequestCommand(), "demo", "/api/x", "-X", "POST", "-d", `{"password":"private-value","n":1}`, "-H", "Authorization: Bearer private-value", "--plan")

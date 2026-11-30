@@ -23,6 +23,7 @@ const MaxAppResponseBytes = 10 << 20
 type AppIngress struct {
 	URL     string // ends with "/"
 	Session string
+	Timeout time.Duration // for an HTTP answer or a WebSocket handshake
 }
 
 func ingressURL(base, path string) string { return strings.TrimRight(base+path, "/") + "/" }
@@ -127,7 +128,7 @@ func DiscoverAppIngress(baseURL, token, slug string) (*AppIngress, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &AppIngress{URL: ingressURL(base, app.ingressPath), Session: session}, nil
+	return &AppIngress{URL: ingressURL(base, app.ingressPath), Session: session, Timeout: DefaultTimeout}, nil
 }
 
 // Ingress forwards every request header to the app, including Authorization,
@@ -156,14 +157,14 @@ func (a *AppIngress) Request(method, path string, header http.Header, body []byt
 	}
 	req.Header = a.header(header)
 	httpClient := &http.Client{
-		Timeout:       DefaultTimeout,
+		Timeout:       a.Timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
-			return nil, &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", DefaultTimeout)}
+			return nil, &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", a.Timeout)}
 		}
 		return nil, &APIError{Code: ErrCodeConnectionError, Message: "request to the app failed: " + err.Error()}
 	}
@@ -186,7 +187,7 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 	if rest, ok := strings.CutPrefix(wsURL, "http"); ok {
 		wsURL = "ws" + rest // http→ws, https→wss
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: a.Timeout}
 	conn, resp, err := dialer.Dial(wsURL, a.header(header))
 	if err != nil {
 		if resp != nil {
