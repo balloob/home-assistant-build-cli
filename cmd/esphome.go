@@ -59,9 +59,8 @@ func getESPHomeClient() (client.ESPHomeAPI, error) {
 	}
 
 	// HAB_ESPHOME_TOKEN or HA_ACCESS_TOKEN can replace the Home Assistant
-	// token for ingress discovery, for an app container whose Supervisor
-	// token Core rejects. HAB_ESPHOME_URL skips discovery, and the Device
-	// Builder accepts only its own session tokens, so there only
+	// token for app discovery. HAB_ESPHOME_URL skips discovery, and the
+	// Device Builder accepts only its own session tokens, so there only
 	// HAB_ESPHOME_TOKEN is sent: never a Home Assistant token.
 	token := creds.AccessToken
 	switch {
