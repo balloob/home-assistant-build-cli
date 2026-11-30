@@ -186,7 +186,9 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 		return apiErr.Code, apiErr.Message, details
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
+	// Match the error type, not the word: "--timeout must be positive" is not a timeout.
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return client.ErrCodeTimeout, "Operation timed out.", map[string]any{
 			"category":           "timeout",
 			"retryable":          true,

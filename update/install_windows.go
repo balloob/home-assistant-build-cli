@@ -120,7 +120,7 @@ func waitForProcessExit(pid uint32, timeout time.Duration) error {
 		return nil
 	}
 	if status == uint32(windows.WAIT_TIMEOUT) {
-		return fmt.Errorf("timeout waiting for parent process to exit")
+		return fmt.Errorf("parent process did not exit within %s: %w", timeout, os.ErrDeadlineExceeded)
 	}
 
 	return fmt.Errorf("unexpected wait status: %d", status)

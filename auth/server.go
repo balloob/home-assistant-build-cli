@@ -106,7 +106,7 @@ func (s *OAuthCallbackServer) WaitForCallback(timeout time.Duration) (*CallbackR
 		defer s.mu.Unlock()
 		return s.result, nil
 	case <-time.After(timeout):
-		return nil, fmt.Errorf("OAuth callback not received within timeout")
+		return nil, fmt.Errorf("OAuth callback not received within %s: %w", timeout, context.DeadlineExceeded)
 	}
 }
 

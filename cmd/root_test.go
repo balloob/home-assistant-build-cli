@@ -2,7 +2,11 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -87,6 +91,27 @@ func TestClassifyErrorTimeout(t *testing.T) {
 	}
 	if details["retryable"] != true {
 		t.Fatalf("details = %#v, want retryable true", details)
+	}
+}
+
+func TestClassifyErrorTimeoutByType(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("--timeout must be positive"), client.ErrCodeUnknownError},
+		{fmt.Errorf("invalid timeout or diff-limit"), client.ErrCodeInputError},
+		{fmt.Errorf("waiting: %w", context.DeadlineExceeded), client.ErrCodeTimeout},
+		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}}, client.ErrCodeTimeout},
+		{&url.Error{Op: "Get", URL: "http://ha", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}, client.ErrCodeConnectionError},
+	} {
+		code, msg, _ := classifyError(tc.err)
+		if code != tc.want {
+			t.Errorf("classifyError(%q) = %s, want %s", tc.err, code, tc.want)
+		}
+		if tc.want != client.ErrCodeTimeout && tc.want != client.ErrCodeConnectionError && msg != tc.err.Error() {
+			t.Errorf("classifyError(%q) replaced the message with %q", tc.err, msg)
+		}
 	}
 }
 
