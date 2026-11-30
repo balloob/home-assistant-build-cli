@@ -19,8 +19,7 @@ import (
 const MaxAppResponseBytes = 10 << 20
 
 // AppIngress is the ingress address of a running app and a session that
-// authenticates requests through it. Do not print either: the URL embeds the
-// app's ingress token.
+// authenticates requests through it. Never print the session.
 type AppIngress struct {
 	URL     string // ends with "/"
 	Session string
@@ -72,9 +71,10 @@ func getAppInfo(ws *WebSocketClient, slug string) (appInfo, error) {
 	// The Supervisor also answers for store apps that are not installed, with no version.
 	version, _ := data["version"].(string)
 	state, _ := data["state"].(string)
-	path, _ := data["ingress_url"].(string)
+	// ingress_entry is the app's root; ingress_url appends the page its web UI opens on.
+	path, _ := data["ingress_entry"].(string)
 	if path == "" {
-		path, _ = data["ingress_entry"].(string)
+		path, _ = data["ingress_url"].(string)
 	}
 	return appInfo{installed: version != "", state: state, ingressPath: path}, nil
 }
@@ -106,7 +106,7 @@ func DiscoverAppIngress(baseURL, token, slug string) (*AppIngress, error) {
 	// but the WebSocket supervisor/api command works reliably.
 	ws := NewWebSocketClient(base, token)
 	if err := ws.Connect(); err != nil {
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to connect to HA WebSocket: %s", err)}
+		return nil, err
 	}
 	defer ws.Close()
 
@@ -144,13 +144,6 @@ func (a *AppIngress) header(header http.Header) http.Header {
 	return h
 }
 
-// hideURL removes the ingress URL, which embeds the app's ingress token, from
-// an error message.
-func (a *AppIngress) hideURL(message string) string {
-	_, address, _ := strings.Cut(a.URL, "://")
-	return strings.ReplaceAll(message, address, "<app>/")
-}
-
 // Request sends one HTTP request to the app. path is relative to the app's
 // root, such as "/api/stats", and may carry a query string. Redirects are not
 // followed, so the caller sees them.
@@ -170,7 +163,7 @@ func (a *AppIngress) Request(method, path string, header http.Header, body []byt
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			return nil, &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", DefaultTimeout)}
 		}
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: "request to the app failed: " + a.hideURL(err.Error())}
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: "request to the app failed: " + err.Error()}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxAppResponseBytes+1))
@@ -203,14 +196,20 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 				StatusCode: resp.StatusCode,
 			}
 		}
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: "WebSocket connection to the app failed: " + a.hideURL(err.Error())}
+		return nil, &APIError{Code: ErrCodeConnectionError, Message: "WebSocket connection to the app failed: " + err.Error()}
 	}
 	defer conn.Close()
 	conn.SetReadLimit(MaxAppResponseBytes)
 
-	for _, message := range send {
+	for i, message := range send {
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
-			return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to send a message to the app: %s", err)}
+			return nil, &APIError{
+				Code:         ErrCodeConnectionError,
+				Message:      fmt.Sprintf("The connection failed while sending message %d of %d; the app may have acted on the earlier ones. Check the app's state before retrying.", i+1, len(send)),
+				Category:     "unknown_outcome",
+				Details:      map[string]any{"retryable": false, "cause": err.Error()},
+				SuggestedFix: "Read the affected resource before retrying.",
+			}
 		}
 	}
 

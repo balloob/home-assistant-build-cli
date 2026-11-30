@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,7 +47,9 @@ func ingressTestServer(t *testing.T, apps map[string]string, app http.Handler) *
 			case state == "no-ingress":
 				response["result"] = map[string]any{"state": "started", "version": "1.0", "ingress_url": nil}
 			case known:
-				response["result"] = map[string]any{"state": state, "version": "1.0", "ingress_url": "/api/hassio_ingress/token-" + slug + "/"}
+				// As the Supervisor reports an app whose manifest sets ingress_entry.
+				root := "/api/hassio_ingress/token-" + slug
+				response["result"] = map[string]any{"state": state, "version": "1.0", "ingress_entry": root, "ingress_url": root + "/ingress.html"}
 			default:
 				response["success"] = false
 				response["error"] = map[string]any{"code": "home_assistant_error", "message": "App does not exist"}
@@ -80,6 +83,24 @@ func TestDiscoverAppIngress(t *testing.T) {
 		if _, err := DiscoverAppIngress(server.URL, "ha-token", slug); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", slug, err, want)
 		}
+	}
+}
+
+func TestDiscoverAppIngressKeepsAuthenticationErrors(t *testing.T) {
+	server := contextTestServer(t, func(conn *websocket.Conn) error {
+		if err := conn.WriteJSON(map[string]any{"type": "auth_required"}); err != nil {
+			return err
+		}
+		var auth map[string]any
+		if err := conn.ReadJSON(&auth); err != nil {
+			return err
+		}
+		return conn.WriteJSON(map[string]any{"type": "auth_invalid", "message": "Invalid access token"})
+	})
+	_, err := DiscoverAppIngress(server.URL, "expired", "demo")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeAuthenticationError {
+		t.Fatalf("error = %#v, want an authentication error", err)
 	}
 }
 

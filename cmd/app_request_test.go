@@ -28,7 +28,7 @@ func appIngressTestServer(t *testing.T, app http.HandlerFunc) {
 		_ = conn.ReadJSON(&message)
 		_ = conn.WriteJSON(map[string]any{"type": "auth_ok"})
 		for conn.ReadJSON(&message) == nil {
-			result := map[string]any{"state": "started", "version": "1.0", "ingress_url": "/api/hassio_ingress/token/"}
+			result := map[string]any{"state": "started", "version": "1.0", "ingress_entry": "/api/hassio_ingress/token", "ingress_url": "/api/hassio_ingress/token/index.html"}
 			if message["endpoint"] == "/ingress/session" {
 				result = map[string]any{"session": "session-token"}
 			}
@@ -130,6 +130,12 @@ func TestAppRequestWebSocket(t *testing.T) {
 	}
 	if message, ok := envelope.Data.Messages[0].(map[string]any); !ok || message["command"] != "ping" {
 		t.Fatalf("JSON message not parsed: %s", out)
+	}
+
+	// gorilla refuses this header before dialing, so nothing reached the app.
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send", "x", "-H", "Sec-WebSocket-Key: x")
+	if _, _, details := classifyError(err); err == nil || details["category"] == "unknown_outcome" {
+		t.Fatalf("failed dial reported as unknown outcome: %v, %v", err, details)
 	}
 }
 

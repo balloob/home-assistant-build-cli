@@ -177,9 +177,10 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	ctx := output.EnvelopeContext{Operation: "request", ResourceType: "app"}
 
 	if f.websocket {
+		// The client marks a failure after sending as an unknown outcome itself.
 		result, err := ingress.WebSocket(path, header, f.send, f.count, f.listen)
 		if err != nil {
-			return unknownAppRequestOutcome(err, changes)
+			return err
 		}
 		messages := make([]any, len(result.Messages))
 		for i, message := range result.Messages {
@@ -252,14 +253,14 @@ func decodeAppBody(data []byte, binary bool) any {
 	return string(data)
 }
 
-// planMessage shows JSON with credential fields redacted; other text is
-// hidden whole, since hab cannot tell which part of it is secret.
+// planMessage shows JSON, whose credential fields the plan redacts; other
+// text is hidden whole, since hab cannot tell which part of it is secret.
 func planMessage(message string) any {
 	var value any
 	if json.Unmarshal([]byte(message), &value) != nil {
 		return redact.Hidden
 	}
-	return redact.Value("data", value)
+	return value
 }
 
 // unknownAppRequestOutcome marks a failed request that may have reached the
