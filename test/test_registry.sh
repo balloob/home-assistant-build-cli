@@ -107,7 +107,7 @@ test_entity_main_entity() {
         fail "entity update main entity with own area: $output"
     fi
     output=$(run_hab entity update "$entity_id" --main-entity)
-    if echo "$output" | jq -e '.success and .data.verified and .data.changes.name.after == "" and .data.changes.area_id.after == null' > /dev/null &&
+    if echo "$output" | jq -e '.success and .data.verified and .data.changes.name.after == "" and .data.changes.area_id.after == null and any(.data.warnings[]; contains("device'"'"'s area"))' > /dev/null &&
         run_hab entity get "$entity_id" | jq -e '.data.attributes.friendly_name == "Sun"' > /dev/null; then
         pass "entity update makes the device's main entity and uses the device area"
     else
@@ -355,7 +355,7 @@ run_registry_tests() {
 
         log_test "entity update main entity needs a device"
         OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --main-entity --plan)
-        if echo "$OUTPUT" | jq -e '.success == false' > /dev/null; then
+        if echo "$OUTPUT" | jq -e '.success == false and (.error.message | contains("only an entity with a device"))' > /dev/null; then
             pass "entity update rejects a main entity without a device"
         else
             fail "entity update main entity without device: $OUTPUT"

@@ -302,6 +302,10 @@ func TestMainEntity(t *testing.T) {
 			if err != nil || !result.Verified || !reflect.DeepEqual(store.update, tc.params) {
 				t.Fatalf("update = %#v, want %#v; result=%+v err=%v", store.update, tc.params, result, err)
 			}
+			_, areaCleared := tc.params["area_id"]
+			if warned := strings.Contains(strings.Join(result.Warnings, " "), "device's area"); warned != areaCleared {
+				t.Fatalf("area warning = %v, want %v: %v", warned, areaCleared, result.Warnings)
+			}
 		})
 	}
 }
@@ -348,6 +352,7 @@ func TestAutomaticEntityIDUsesRequestedNameAndArea(t *testing.T) {
 		overrides map[string]any
 	}{
 		{"stored values", Options{}, map[string]any{}},
+		{"unchanged name", Options{Name: stringPtr("Old name")}, map[string]any{}},
 		{"name and area", Options{Name: stringPtr("Kettle"), AreaID: stringPtr("kitchen")}, map[string]any{"name": "Kettle", "area_id": "kitchen"}},
 		{"main entity drops its own area", Options{MainEntity: boolPtr(true)}, map[string]any{"name": "", "area_id": nil}},
 	} {

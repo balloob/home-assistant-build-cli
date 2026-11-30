@@ -65,7 +65,8 @@ var entityIDPattern = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*\.[a-z0-9]+(_[a
 
 // Validate rejects empty updates, invalid IDs, and domain changes before I/O.
 func Validate(oldID string, opts Options) error {
-	if opts.EntityID == nil && !opts.AutomaticEntityID && len(updateParams(oldID, opts)) == 0 {
+	empty := !opts.AutomaticEntityID && opts.MainEntity == nil && len(updateParams(oldID, opts)) == 0
+	if opts.EntityID == nil && empty {
 		return fmt.Errorf("provide at least one registry field to update")
 	}
 	if opts.EntityID != nil && opts.AutomaticEntityID {
@@ -86,7 +87,7 @@ func Validate(oldID string, opts Options) error {
 	if oldDomain != newDomain {
 		return fmt.Errorf("the new entity ID must keep the %s domain", oldDomain)
 	}
-	if oldID == newID && !opts.AutomaticEntityID && len(updateParams(oldID, opts)) == 0 {
+	if oldID == newID && empty {
 		return fmt.Errorf("the new entity ID must differ from the current ID")
 	}
 	return nil
@@ -119,13 +120,17 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		return result, fmt.Errorf("source registry entry is missing its entity_id or unique_id")
 	}
 	params := updateParams(oldID, opts)
-	if err := planMainEntity(entry, opts, params); err != nil {
+	if err := planMainEntity(entry, opts, params, &result.Warnings); err != nil {
+		return result, err
+	}
+	if err := checkReferences(store, opts); err != nil {
 		return result, err
 	}
 	if opts.AutomaticEntityID {
+		// Send only unsaved values: Home Assistant 2026.11 rejects any overrides.
 		overrides := map[string]any{}
 		for _, key := range []string{"name", "area_id"} {
-			if value, ok := params[key]; ok {
+			if value, ok := params[key]; ok && !reflect.DeepEqual(value, entry[key]) {
 				overrides[key] = value
 			}
 		}
@@ -157,9 +162,6 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 			return result, err
 		}
 	}
-	if err := checkReferences(store, opts); err != nil {
-		return result, err
-	}
 	if opts.Disabled != nil {
 		result.Warnings = append(result.Warnings, "Disabling removes the entity from active use; enabling may require a reload or restart. Verification checks registry settings, not runtime availability.")
 	}
@@ -180,12 +182,6 @@ func updateParams(oldID string, opts Options) map[string]any {
 			if *value != "" {
 				params[key] = *value
 			}
-		}
-	}
-	if opts.MainEntity != nil {
-		params["name"] = nil
-		if *opts.MainEntity {
-			params["name"] = ""
 		}
 	}
 	for key, value := range map[string]*bool{"hidden_by": opts.Hidden, "disabled_by": opts.Disabled} {
@@ -217,7 +213,7 @@ func updateParams(oldID string, opts Options) map[string]any {
 
 // planMainEntity mirrors the Home Assistant UI: a main entity has no name of
 // its own and uses its device's area, because HA rejects an own area on it.
-func planMainEntity(entry map[string]any, opts Options, params map[string]any) error {
+func planMainEntity(entry map[string]any, opts Options, params map[string]any, warnings *[]string) error {
 	if opts.MainEntity == nil {
 		return nil
 	}
@@ -227,15 +223,13 @@ func planMainEntity(entry map[string]any, opts Options, params map[string]any) e
 		if !ok {
 			name = original
 		}
-		if name != "" {
-			delete(params, "name") // It already has a name of its own; keep it.
-		} else if original == "" {
+		if name == "" && original == "" {
 			return fmt.Errorf("the integration gives this entity no name, so it stays its device's main entity; set a name instead")
 		}
+		if name == "" {
+			params["name"] = nil // Restore the integration's name; an entity with a name keeps it.
+		}
 		return nil
-	}
-	if original == "" {
-		params["name"] = nil // Without an integration name, no name already makes it the main entity.
 	}
 	if entry["device_id"] == nil {
 		return fmt.Errorf("only an entity with a device can be its device's main entity")
@@ -243,8 +237,14 @@ func planMainEntity(entry map[string]any, opts Options, params map[string]any) e
 	if opts.AreaID != nil && *opts.AreaID != "" {
 		return fmt.Errorf("a device's main entity uses the device's area; set the area on the device instead")
 	}
+	// "" hides the integration's name; without one, no name already does.
+	params["name"] = nil
+	if original != "" {
+		params["name"] = ""
+	}
 	if entry["area_id"] != nil {
 		params["area_id"] = nil
+		*warnings = append(*warnings, "As its device's main entity, it now uses the device's area instead of its own.")
 	}
 	return nil
 }
