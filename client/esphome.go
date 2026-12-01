@@ -677,7 +677,9 @@ func GetESPHomeClient(esphomeURL, esphomeSession, app, haBaseURL, haToken string
 		return nil, err
 	}
 
-	client := NewESPHomeClient(info.URL, haToken)
+	// Ingress forwards Authorization to the app, and the session alone
+	// authenticates there, so the Home Assistant token stays out of it.
+	client := NewESPHomeClient(info.URL, "")
 	client.IngressSession = info.Session
 	return client, nil
 }

@@ -57,6 +57,12 @@ func TestDiscoverESPHomeIngressPicksApp(t *testing.T) {
 				}
 			})
 
+			if tt.wantErr == "" {
+				appClient, err := GetESPHomeClient("", "", tt.app, server.URL, "test")
+				if err != nil || appClient.Token != "" || appClient.IngressSession != "session-token" {
+					t.Fatalf("discovered app must use only the ingress session: %v", err)
+				}
+			}
 			info, err := DiscoverESPHomeIngress(server.URL, "test", tt.app)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
