@@ -25,7 +25,7 @@ configuration with 'hab app get' before changing them. Restart the app if needed
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, err := input.ParseInputExact(in.Data, in.File, in.Format)
 			if err != nil {
-				return fmt.Errorf("invalid app configuration; provide a JSON or YAML object with --data, --file, or stdin")
+				return inputErrorf("invalid app configuration; provide a JSON or YAML object with --data, --file, or stdin")
 			}
 			if err := validateAppConfiguration(data); err != nil {
 				return err
@@ -56,7 +56,7 @@ func validateAppConfiguration(data map[string]any) error {
 			_, valid = value.(string)
 			valid = valid || value == nil
 		default:
-			return fmt.Errorf("unsupported app setting; see 'hab app configure --help'")
+			return inputErrorf("unsupported app setting; see 'hab app configure --help'")
 		}
 		if !valid {
 			return fmt.Errorf("invalid value type for app setting %s", key)

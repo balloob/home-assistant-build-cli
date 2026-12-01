@@ -251,7 +251,7 @@ func makeSubComponentGet(cfg SubComponentConfig, parentID *string, itemIndex *in
 			}
 		}
 		if idx < 0 {
-			return fmt.Errorf("%s index is required (use --index flag or second positional argument)", cfg.ComponentName)
+			return inputErrorf("%s index is required (use --index flag or second positional argument)", cfg.ComponentName)
 		}
 
 		textMode := getTextMode()

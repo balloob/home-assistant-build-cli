@@ -1,8 +1,12 @@
 package esphomerecovery
 
 import (
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestNormalizeChip(t *testing.T) {
@@ -104,5 +108,26 @@ func TestResolveToolUsesPythonModuleWhenAvailable(t *testing.T) {
 	}
 	if len(args) != 2 || args[0] != "-m" || args[1] != "esptool" {
 		t.Fatalf("args = %#v, want [-m esptool]", args)
+	}
+}
+
+// A deadline kills esptool; the error must say so instead of "signal: killed".
+func TestRunReportsDeadline(t *testing.T) {
+	if os.Getenv("HAB_TEST_SLOW_ESPTOOL") == "1" {
+		time.Sleep(time.Minute)
+		return
+	}
+	previous := commandContext
+	commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunReportsDeadline$")
+		cmd.Env = append(os.Environ(), "HAB_TEST_SLOW_ESPTOOL=1")
+		return cmd
+	}
+	t.Cleanup(func() { commandContext = previous })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := run(ctx, "esptool", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want the deadline", err)
 	}
 }

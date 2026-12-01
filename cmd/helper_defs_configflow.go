@@ -172,7 +172,7 @@ func registerThreshold() {
 		RequiredFlags: []string{"entity"},
 		RunCreate: helperConfigFlowCreate("threshold", "threshold sensor", func(cmd *cobra.Command, name string) (map[string]interface{}, error) {
 			if !cmd.Flags().Changed("lower") && !cmd.Flags().Changed("upper") {
-				return nil, fmt.Errorf("at least one of --lower or --upper must be specified")
+				return nil, inputErrorf("at least one of --lower or --upper must be specified")
 			}
 			formData := map[string]interface{}{
 				"name":       name,
@@ -325,7 +325,7 @@ At least one of --sampling-size or --max-age must be specified.`,
 			hasSamplingSize := cmd.Flags().Changed("sampling-size") && samplingSize > 0
 			hasMaxAge := cmd.Flags().Changed("max-age") && maxAge != ""
 			if !hasSamplingSize && !hasMaxAge {
-				return fmt.Errorf("at least one of --sampling-size or --max-age must be specified")
+				return inputErrorf("at least one of --sampling-size or --max-age must be specified")
 			}
 
 			if characteristic == "percentile" {

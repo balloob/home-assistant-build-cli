@@ -144,7 +144,7 @@ func loadTasmotaTemplateInput() (*esphometasmota.Template, error) {
 	}
 
 	if strings.TrimSpace(raw) == "" {
-		return nil, fmt.Errorf("provide a tasmota template with --file or --data")
+		return nil, inputErrorf("provide a tasmota template with --file or --data")
 	}
 
 	return esphometasmota.ParseTemplate(raw)
