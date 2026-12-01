@@ -89,6 +89,64 @@ test_entity_device_class() {
     run_hab helper template delete "$entry_id" > /dev/null
 }
 
+test_entity_main_entity() {
+    # Sun's sensors have a device and a name from the integration.
+    local entity_id=sensor.sun_next_dawn area_id output
+    log_test "entity update main entity"
+    if ! run_hab entity get "$entity_id" | jq -e '.data.registry.device_id != null and .data.registry.original_name != null and .data.registry.name == null' > /dev/null; then
+        fail "entity update main entity setup: $entity_id needs a device and an integration name"
+        return
+    fi
+    area_id=$(run_hab area create "Main entity area $(date +%s)" | jq -r '.data.area_id // empty')
+    run_hab entity update "$entity_id" --area "$area_id" > /dev/null
+    output=$(run_hab entity update "$entity_id" --main-entity --area "$area_id")
+    if echo "$output" | jq -e '.success == false' > /dev/null &&
+        run_hab entity get "$entity_id" | jq -e '.data.registry.name == null' > /dev/null; then
+        pass "entity update rejects a main entity with its own area before writing"
+    else
+        fail "entity update main entity with own area: $output"
+    fi
+    output=$(run_hab entity update "$entity_id" --main-entity)
+    if echo "$output" | jq -e '.success and .data.verified and .data.changes.name.after == "" and .data.changes.area_id.after == null and any(.data.warnings[]; contains("device'"'"'s area"))' > /dev/null &&
+        run_hab entity get "$entity_id" | jq -e '.data.attributes.friendly_name == "Sun"' > /dev/null; then
+        pass "entity update makes the device's main entity and uses the device area"
+    else
+        fail "entity update main entity: $output"
+    fi
+    output=$(run_hab entity update "$entity_id" --main-entity=false)
+    if echo "$output" | jq -e '.success and .data.verified and .data.changes.name.before == "" and .data.changes.name.after == null' > /dev/null &&
+        run_hab entity get "$entity_id" | jq -e '.data.attributes.friendly_name == "Sun Next dawn"' > /dev/null; then
+        pass "entity update restores the integration name"
+    else
+        fail "entity update main entity off: $output"
+    fi
+
+    # A disabled entity has no state, so hab names it from the registry. The
+    # names must match what Home Assistant showed above while it was enabled.
+    log_test "entity list names disabled entities like Home Assistant"
+    local own_name main_name attempt
+    run_hab entity update "$entity_id" --disabled > /dev/null
+    for attempt in {1..20}; do
+        run_hab entity get "$entity_id" | jq -e '.data.state == null' > /dev/null 2>&1 && break
+        sleep 0.25
+    done
+    own_name=$(run_hab entity list --domain sensor --include-disabled | jq -r --arg id "$entity_id" '.data[] | select(.entity_id == $id and .state == null) | .name')
+    run_hab entity update "$entity_id" --main-entity > /dev/null
+    main_name=$(run_hab entity list --domain sensor --include-disabled | jq -r --arg id "$entity_id" '.data[] | select(.entity_id == $id and .state == null) | .name')
+    run_hab entity update "$entity_id" --main-entity=false --disabled=false > /dev/null
+    if [ "$own_name" = "Sun Next dawn" ] && [ "$main_name" = "Sun" ]; then
+        pass "entity list names disabled entities like Home Assistant"
+    else
+        fail "entity list disabled entity names: '$own_name' and '$main_name'"
+    fi
+    # Home Assistant reloads the integration after a delay to re-enable it.
+    for attempt in {1..60}; do
+        run_hab entity get "$entity_id" | jq -e '.data.state != null' > /dev/null 2>&1 && break
+        sleep 1
+    done
+    [ -z "$area_id" ] || run_hab area delete "$area_id" --force > /dev/null
+}
+
 test_entity_disabled_visibility() {
     local helper_id entity_id output attempt
     helper_id=$(run_hab helper input-boolean create "Disabled Visibility $(date +%s)" | jq -r '.data.id // empty')
@@ -296,12 +354,43 @@ run_registry_tests() {
         else
             fail "entity update rename back: $OUTPUT"
         fi
+
+        log_test "entity update automatic entity ID"
+        PLAN=$(run_hab entity update "$RENAME_OLD_ID" --automatic-entity-id --plan)
+        OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --automatic-entity-id)
+        REPEAT=$(run_hab entity update input_boolean.renamed_plug --automatic-entity-id)
+        if echo "$PLAN" | jq -e '.data.new_entity_id == "input_boolean.renamed_plug" and .data.saved == false' > /dev/null &&
+            echo "$OUTPUT" | jq -e '.data.new_entity_id == "input_boolean.renamed_plug" and .data.saved and .data.verified' > /dev/null &&
+            echo "$REPEAT" | jq -e '.success and .data.changes == {} and .data.saved == false and .data.verified' > /dev/null; then
+            pass "entity update renames to Home Assistant's automatic entity ID"
+        else
+            fail "entity update automatic entity ID: $PLAN $OUTPUT $REPEAT"
+        fi
+        run_hab entity update input_boolean.renamed_plug --entity-id "$RENAME_OLD_ID" > /dev/null
+
+        # Home Assistant 2026.12 accepts an unsaved name; 2026.11 rejects it and hab explains why.
+        log_test "entity update automatic entity ID with a new name"
+        OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --name "" --automatic-entity-id --plan)
+        if echo "$OUTPUT" | jq -e --arg id "$RENAME_OLD_ID" '(.success and .data.new_entity_id == $id and .data.changes.name.after == null) or (.success == false and (.error.message | contains("2026.12")))' > /dev/null; then
+            pass "entity update automatic entity ID uses the new name or explains the version"
+        else
+            fail "entity update automatic entity ID with a new name: $OUTPUT"
+        fi
+
+        log_test "entity update main entity needs a device"
+        OUTPUT=$(run_hab entity update "$RENAME_OLD_ID" --main-entity --plan)
+        if echo "$OUTPUT" | jq -e '.success == false and (.error.message | contains("only an entity with a device"))' > /dev/null; then
+            pass "entity update rejects a main entity without a device"
+        else
+            fail "entity update main entity without device: $OUTPUT"
+        fi
         test_entity_registry_fields "$RENAME_OLD_ID"
         run_hab helper input-boolean delete "$RENAME_HELPER_ID" > /dev/null
     else
         fail "entity update setup"
     fi
     test_entity_device_class
+    test_entity_main_entity
     test_entity_disabled_visibility
 
     # Test: entity search (search for any entity)
@@ -417,6 +506,14 @@ run_registry_tests() {
             pass "device update metadata and preview"
         else
             fail "device update metadata and preview: $OUTPUT $DEVICE_PLAN"
+        fi
+        OUTPUT=$(run_hab device list --device-id "$UPDATE_DEVICE_ID")
+        BRIEF=$(run_hab device list --device-id "$UPDATE_DEVICE_ID" --brief)
+        if echo "$OUTPUT" | jq -e '.data[0].name_by_user == "Device update test"' >/dev/null &&
+            echo "$BRIEF" | jq -e '.data[0].name == "Device update test"' >/dev/null; then
+            pass "device list shows the user's device name"
+        else
+            fail "device list name_by_user: $OUTPUT $BRIEF"
         fi
         OUTPUT=$(run_hab device update "$UPDATE_DEVICE_ID" --name "" --area "" --labels "" --disabled=false)
         if echo "$OUTPUT" | jq -e '.data.name_by_user == null and .data.area_id == null and .data.labels == [] and .data.disabled_by == null and .data.saved and .data.verified' >/dev/null; then

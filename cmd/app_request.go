@@ -76,7 +76,7 @@ connection. Text output shortens nested JSON; use --json to read a body in full.
 	cmd.Flags().StringArrayVar(&f.send, "send", nil, "WebSocket message to send once connected (repeatable, sent in order)")
 	cmd.Flags().IntVar(&f.count, "count", 0, "Stop listening after this many WebSocket messages (0: no limit)")
 	cmd.Flags().DurationVar(&f.listen, "listen", 5*time.Second, "How long to collect WebSocket messages")
-	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the app's HTTP answer or WebSocket handshake")
+	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the app's HTTP answer, WebSocket handshake, or WebSocket writes")
 	cmd.Flags().BoolVarP(&f.force, "force", "f", false, "Skip the DELETE confirmation")
 	cmd.MarkFlagsMutuallyExclusive("websocket", "method")
 	cmd.MarkFlagsMutuallyExclusive("websocket", "data")
