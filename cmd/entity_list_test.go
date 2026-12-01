@@ -22,12 +22,12 @@ func (s entityListStore) AreaRegistryList() ([]any, error)   { return nil, s.are
 func TestFetchEntityListRegistryErrors(t *testing.T) {
 	down := errors.New("registry down")
 	for _, tt := range []struct {
-		name        string
-		store       entityListStore
-		filter      entityFilterCriteria
-		deviceNames bool
-		wantErr     bool
-		wantPartial bool
+		name            string
+		store           entityListStore
+		filter          entityFilterCriteria
+		needDeviceNames bool
+		wantErr         bool
+		wantPartial     bool
 	}{
 		{"area filter needs devices", entityListStore{devicesErr: down}, entityFilterCriteria{Area: "kitchen"}, false, true, false},
 		{"floor filter needs devices", entityListStore{devicesErr: down}, entityFilterCriteria{Floor: "ground"}, false, true, false},
@@ -35,11 +35,11 @@ func TestFetchEntityListRegistryErrors(t *testing.T) {
 		{"device filter needs no devices", entityListStore{devicesErr: down}, entityFilterCriteria{Device: "sun"}, false, false, false},
 		{"device names fall back", entityListStore{devicesErr: down}, entityFilterCriteria{}, true, false, true},
 		{"no failure", entityListStore{}, entityFilterCriteria{}, true, false, false},
-		{"other failure wins", entityListStore{registryErr: down, devicesErr: errors.New("other")}, entityFilterCriteria{}, true, true, false},
+		{"registry error skips the fallback", entityListStore{registryErr: down, devicesErr: errors.New("other")}, entityFilterCriteria{}, true, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resetExecutionMetadata()
-			registry, _, _, _, err := fetchEntityList(tt.store, tt.filter, tt.deviceNames)
+			registry, _, _, _, err := fetchEntityList(tt.store, tt.filter, tt.needDeviceNames)
 			if errors.Is(err, down) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
