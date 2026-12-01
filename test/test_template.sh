@@ -224,7 +224,7 @@ run_template_tests() {
     template_create_delete vacuum "Test Vacuum" --state "{{ 'docked' }}" \
         --start "script.turn_on" --stop "script.turn_off" --pause "script.turn_off" \
         --return-to-base "script.turn_on" --clean-spot "script.turn_on" --locate "script.turn_on" \
-        --set-fan-speed "script.turn_on" --fan-speed "{{ 'low' }}"
+        --set-fan-speed "script.turn_on" --fan-speed "{{ 'low' }}" --fan-speeds low,high
     template_create_delete weather "Test Weather" \
         --condition "{{ 'sunny' }}" --temperature "{{ 20 }}" --humidity "{{ 50 }}"
 }
