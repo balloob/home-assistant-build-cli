@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/home-assistant/hab/output"
+	"github.com/home-assistant/hab/update"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -238,7 +239,8 @@ func filterAndBuildEntities(
 // registry entry that has no state, such as disabled entities, so they go
 // through the same filters as live entities. deviceNames maps device IDs to
 // display names for the friendly name.
-func appendStatelessEntities(states []interface{}, registry []interface{}, deviceNames map[string]string) []interface{} {
+func appendStatelessEntities(states []interface{}, registry []interface{}, deviceNames map[string]string, coreVersion string) []interface{} {
+	unprefixedNames := update.CompareVersions(coreVersion, "2026.4") >= 0
 	seen := make(map[string]bool, len(states))
 	for _, s := range states {
 		if state, ok := s.(map[string]interface{}); ok {
@@ -258,17 +260,27 @@ func appendStatelessEntities(states []interface{}, registry []interface{}, devic
 		}
 		// Like Home Assistant: the device name, then the entity's own name. An
 		// empty name ("") makes it the device's main entity, named after the device.
-		userName, ok := entry["name"].(string)
+		userName, hasUserName := entry["name"].(string)
 		name := userName
-		if !ok {
+		if !hasUserName {
 			name, _ = entry["original_name"].(string)
 		}
 		deviceID, _ := entry["device_id"].(string)
-		// Core 2026.10 sends unprefixed registry names. Earlier versions can
-		// include the device name in original_name for legacy entities.
-		hasEntityName, before2026_11 := entry["has_entity_name"]
-		_, sendsUnprefixedName := entry["next_name_part"]
-		prefixDevice := !before2026_11 || userName == "" && (sendsUnprefixedName || hasEntityName == true)
+		// Core 2026.4 began returning unprefixed original names. Core 2026.10
+		// also uses the device name for an explicit empty override.
+		hasEntityName, legacy := entry["has_entity_name"]
+		_, supportsEmptyOverride := entry["next_name_part"]
+		var prefixDevice bool
+		switch {
+		case !legacy:
+			prefixDevice = true
+		case supportsEmptyOverride:
+			prefixDevice = userName == ""
+		case unprefixedNames:
+			prefixDevice = !hasUserName
+		default:
+			prefixDevice = hasEntityName == true && userName == ""
+		}
 		if device := deviceNames[deviceID]; device != "" && prefixDevice {
 			name = strings.TrimSuffix(device+" "+name, " ")
 		}

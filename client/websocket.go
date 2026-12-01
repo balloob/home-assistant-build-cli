@@ -15,6 +15,7 @@ import (
 
 // WebSocketClient is a WebSocket client for the Home Assistant API
 type WebSocketClient struct {
+	CoreVersion   string
 	URL           string
 	Token         string
 	Timeout       time.Duration
@@ -32,12 +33,13 @@ type WebSocketClient struct {
 
 // WSMessage represents a WebSocket message
 type WSMessage struct {
-	ID      int                    `json:"id,omitempty"`
-	Type    string                 `json:"type"`
-	Success bool                   `json:"success,omitempty"`
-	Result  interface{}            `json:"result,omitempty"`
-	Error   *WSError               `json:"error,omitempty"`
-	Event   map[string]interface{} `json:"event,omitempty"`
+	HAVersion string                 `json:"ha_version,omitempty"`
+	ID        int                    `json:"id,omitempty"`
+	Type      string                 `json:"type"`
+	Success   bool                   `json:"success,omitempty"`
+	Result    interface{}            `json:"result,omitempty"`
+	Error     *WSError               `json:"error,omitempty"`
+	Event     map[string]interface{} `json:"event,omitempty"`
 
 	// Fields for sending commands
 	AccessToken string `json:"access_token,omitempty"`
@@ -170,6 +172,7 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 		return err
 	}
 
+	c.CoreVersion = msg.HAVersion
 	c.authenticated = true
 	c.done = make(chan struct{})
 
