@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,26 +70,29 @@ func (c *WebSocketClient) Connect() error {
 	return c.ConnectContext(context.Background())
 }
 
+// connectTimeout returns a timeout error when a deadline stopped a connect
+// step: the caller's, which the dialer can notice just before ctx.Err()
+// reports it, or the client's own. It returns nil for any other failure.
+func (c *WebSocketClient) connectTimeout(ctx context.Context, err error) error {
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		return nil
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	return &APIError{Code: ErrCodeTimeout, Message: "Home Assistant did not finish the WebSocket connection in time", Category: "timeout", Retryable: true, Transport: "websocket"}
+}
+
 // ConnectContext bounds dialing and authentication, including a silent peer.
 func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
-	var readDeadline time.Time // set once the dial succeeds
 	defer func() {
-		if err == nil {
-			return
-		}
-		// The dialer and the reads below stop at these deadlines, sometimes
-		// just before ctx.Err() reports the context's one.
-		now := time.Now()
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			err = ctx.Err()
-		} else if d, ok := ctx.Deadline(); ok && !now.Before(d) {
-			err = context.DeadlineExceeded
-		} else if !readDeadline.IsZero() && !now.Before(readDeadline) {
-			err = &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("Home Assistant did not finish the WebSocket login within %s", c.Timeout), Category: "timeout", Retryable: true, Transport: "websocket"}
 		}
 	}()
 	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
+		HandshakeTimeout: min(10*time.Second, c.Timeout),
 	}
 
 	dialer.TLSClientConfig = tlsConfig(c.VerifySSL)
@@ -99,6 +104,9 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 		if resp != nil {
 			return &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("websocket connection failed (%d): %s", resp.StatusCode, err), Category: "connection", Retryable: true, Transport: "websocket", StatusCode: resp.StatusCode, SuggestedFix: "Verify URL reachability and Home Assistant network settings, then retry."}
 		}
+		if timeout := c.connectTimeout(ctx, err); timeout != nil {
+			return timeout
+		}
 		return &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("websocket connection failed: %s", err), Category: "connection", Retryable: true, Transport: "websocket", SuggestedFix: "Verify URL reachability and Home Assistant network settings, then retry."}
 	}
 	c.conn = conn
@@ -108,14 +116,14 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 			_ = conn.Close()
 		}
 	}()
-	readDeadline = time.Now().Add(c.Timeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(readDeadline) {
-		readDeadline = d
+	deadline := time.Now().Add(c.Timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	if err := conn.SetReadDeadline(readDeadline); err != nil {
+	if err := conn.SetReadDeadline(deadline); err != nil {
 		return err
 	}
-	if err := conn.SetWriteDeadline(readDeadline); err != nil {
+	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
 	stop := context.AfterFunc(ctx, func() {
@@ -129,6 +137,9 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 	msg, err := c.readMessage()
 	if err != nil {
 		c.conn.Close()
+		if timeout := c.connectTimeout(ctx, err); timeout != nil {
+			return timeout
+		}
 		return &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to read auth_required: %s", err), Category: "connection", Retryable: true, Transport: "websocket"}
 	}
 	if msg.Type != "auth_required" {
@@ -145,6 +156,9 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 	}
 	if err := c.conn.WriteJSON(authMsg); err != nil {
 		c.conn.Close()
+		if timeout := c.connectTimeout(ctx, err); timeout != nil {
+			return timeout
+		}
 		return &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to send auth: %s", err), Category: "connection", Retryable: true, Transport: "websocket"}
 	}
 
@@ -152,6 +166,9 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 	msg, err = c.readMessage()
 	if err != nil {
 		c.conn.Close()
+		if timeout := c.connectTimeout(ctx, err); timeout != nil {
+			return timeout
+		}
 		return &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to read auth result: %s", err), Category: "connection", Retryable: true, Transport: "websocket"}
 	}
 

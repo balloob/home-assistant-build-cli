@@ -136,8 +136,14 @@ var commandStarted bool
 // runRoot runs the root command. An error from before the command started
 // is an unknown flag, a bad flag value, or a missing argument or required flag.
 func runRoot() error {
-	err := rootCmd.Execute()
+	cmd, err := rootCmd.ExecuteC()
 	if err != nil && !commandStarted {
+		// The output mode is applied only once a command starts, so apply it
+		// here too: agents get these errors as JSON by default.
+		if text, json, _, modeErr := determineOutputMode(cmd); modeErr == nil {
+			viper.Set("text", text)
+			viper.Set("json", json)
+		}
 		return inputErrorf("%s", err)
 	}
 	return err
@@ -192,22 +198,21 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 		if details == nil {
 			details = map[string]any{}
 		}
-		code := apiErr.Code
 		if _, exists := details["category"]; !exists {
 			details["category"] = "api"
 		}
 		if _, exists := details["suggested_fix"]; !exists {
-			details["suggested_fix"] = defaultSuggestedFixForCode(code)
+			details["suggested_fix"] = defaultSuggestedFixForCode(apiErr.Code)
 		}
 		if _, exists := details["suggested_commands"]; !exists {
-			if commands := defaultSuggestedCommandsForCode(code); len(commands) > 0 {
+			if commands := defaultSuggestedCommandsForCode(apiErr.Code); len(commands) > 0 {
 				details["suggested_commands"] = commands
 			}
 		}
 		if len(details) == 0 {
 			details = nil
 		}
-		return code, apiErr.Message, details
+		return apiErr.Code, apiErr.Message, details
 	}
 
 	// Match the error type, not the word: "--timeout must be positive" is not a timeout.

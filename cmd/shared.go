@@ -303,12 +303,12 @@ func resolveArg(flagVal string, args []string, index int, name string) (string, 
 		noteResolution(name, "positional")
 		return args[index], nil
 	}
-	return "", fmt.Errorf("%s is required; provide it as a positional argument or matching flag value", name)
+	return "", inputErrorf("%s is required; provide it as a positional argument or matching flag value", name)
 }
 
 // inputErrorf reports a mistake in a command's flags or arguments.
 func inputErrorf(format string, args ...any) error {
-	return &client.APIError{Code: client.ErrCodeInputError, Message: fmt.Sprintf(format, args...), Category: "input"}
+	return &client.APIError{Code: client.ErrCodeInputError, Message: fmt.Sprintf(format, args...), Category: "input", Details: map[string]any{"retryable": false}}
 }
 
 // confirmAction prompts the user for confirmation unless force is set.

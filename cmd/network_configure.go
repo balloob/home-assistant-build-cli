@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -71,7 +72,8 @@ func runNetworkConfigure(cmd *cobra.Command, args []string) error {
 	}
 
 	if !networkConfigureApply {
-		return inputErrorf("refusing to configure network without --apply")
+		// A safety gate, not a mistake: don't suggest simply adding the flag.
+		return client.NewError("PRECONDITION_REQUIRED", "refusing to configure network without --apply")
 	}
 
 	if err := confirmAction(networkConfigureForce, "Apply network configuration changes now?", "configure network"); err != nil {

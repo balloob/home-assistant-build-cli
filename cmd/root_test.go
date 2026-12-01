@@ -148,6 +148,9 @@ func TestRunRootErrorCodes(t *testing.T) {
 		previous := viper.Get(name)
 		t.Cleanup(func() { viper.Set(name, previous) })
 	}
+	previousTerminal := stdoutIsTerminalFunc
+	stdoutIsTerminalFunc = func() bool { return false }
+	t.Cleanup(func() { stdoutIsTerminalFunc = previousTerminal })
 	// Executing adds cobra's default commands, which other tests don't expect.
 	before := rootCmd.Commands()
 	t.Cleanup(func() {
@@ -166,13 +169,20 @@ func TestRunRootErrorCodes(t *testing.T) {
 		{[]string{"app", "list", "--bogus"}, client.ErrCodeInputError},
 		{[]string{"app", "install"}, client.ErrCodeInputError},
 		{[]string{"category", "list"}, client.ErrCodeInputError},
+		{[]string{"entity", "update", "light.x"}, client.ErrCodeInputError},
+		{[]string{"entity", "get"}, client.ErrCodeInputError},
 		{[]string{"todo", "update", "todo.x", "item"}, client.ErrCodeInputError},
 		{[]string{"app", "logs", "core_mosquitto"}, client.ErrCodeAuthRequired},
 	} {
 		commandStarted = false
+		viper.Set("json", false)
 		rootCmd.SetArgs(tc.args)
 		if code, msg, _ := classifyError(runRoot()); code != tc.want {
 			t.Errorf("%v: %s %q, want %s", tc.args, code, msg, tc.want)
+		}
+		// Non-interactive output defaults to JSON, even for errors from before the command started.
+		if !viper.GetBool("json") {
+			t.Errorf("%v: error not printed as JSON", tc.args)
 		}
 	}
 }

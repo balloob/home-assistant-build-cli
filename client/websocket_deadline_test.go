@@ -82,6 +82,28 @@ func TestConnectClientTimeoutIsATimeout(t *testing.T) {
 	}
 }
 
+// A peer that accepts TCP but never answers the upgrade runs out the
+// client's own timeout during the handshake: a timeout, not a connection error.
+func TestConnectHandshakeTimeoutIsATimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	ws := NewWebSocketClient("http://"+listener.Addr().String(), "token")
+	ws.Timeout = 100 * time.Millisecond
+	var apiErr *APIError
+	if err := ws.Connect(); !errors.As(err, &apiErr) || apiErr.Code != ErrCodeTimeout {
+		t.Fatalf("error = %#v, want a timeout", err)
+	}
+}
+
 func TestWSResponseErrorNormalizesTimeout(t *testing.T) {
 	err := wsResponseError(&WSMessage{Error: &WSError{Code: "timeout", Message: "Timed out"}})
 	if err.Code != ErrCodeTimeout || err.Category != "timeout" || !err.Retryable {

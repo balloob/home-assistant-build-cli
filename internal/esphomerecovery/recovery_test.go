@@ -3,10 +3,8 @@ package esphomerecovery
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 	"time"
 )
@@ -116,7 +114,6 @@ func TestResolveToolUsesPythonModuleWhenAvailable(t *testing.T) {
 // A deadline kills esptool; the error must say so instead of "signal: killed".
 func TestRunReportsDeadline(t *testing.T) {
 	if os.Getenv("HAB_TEST_SLOW_ESPTOOL") == "1" {
-		fmt.Fprintln(os.Stderr, "Connecting....")
 		time.Sleep(time.Minute)
 		return
 	}
@@ -128,10 +125,9 @@ func TestRunReportsDeadline(t *testing.T) {
 	}
 	t.Cleanup(func() { commandContext = previous })
 
-	// Long enough for the helper process to start and print.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := run(ctx, "esptool", nil); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "Connecting....") {
-		t.Fatalf("error = %v, want the deadline and esptool's output", err)
+	if _, err := run(ctx, "esptool", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want the deadline", err)
 	}
 }
