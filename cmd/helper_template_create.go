@@ -63,6 +63,7 @@ type templateCreateOpts struct {
 	Locate       string
 	SetFanSpeed  string
 	FanSpeed     string
+	FanSpeeds    []string
 }
 
 // package-level instance populated by cobra flags.
@@ -110,6 +111,7 @@ func setupTemplateCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.Locate, "locate", "", "Locate action (vacuum)")
 	cmd.Flags().StringVar(&o.SetFanSpeed, "set-fan-speed", "", "Set fan speed action (vacuum)")
 	cmd.Flags().StringVar(&o.FanSpeed, "fan-speed", "", "Fan speed template (vacuum)")
+	cmd.Flags().StringSliceVar(&o.FanSpeeds, "fan-speeds", nil, "Supported fan speeds (vacuum, comma-separated); required with --fan-speed and --set-fan-speed")
 }
 
 // templateFormBuilders maps each template type to a function that populates
@@ -180,6 +182,9 @@ var templateFormBuilders = map[string]func(m map[string]interface{}){
 		setAction(m, "locate", tplOpts.Locate)
 		setAction(m, "set_fan_speed", tplOpts.SetFanSpeed)
 		setIf(m, "fan_speed", tplOpts.FanSpeed)
+		if len(tplOpts.FanSpeeds) > 0 {
+			m["fan_speeds"] = tplOpts.FanSpeeds
+		}
 	},
 	"image": func(m map[string]interface{}) {
 		setIf(m, "url", tplOpts.URL)

@@ -22,7 +22,7 @@ func TestTemplateFormBuildersUseCoreKeys(t *testing.T) {
 		Brightness: "b", SetBrightness: "a", HS: "h", SetHS: "a", SetTemperature: "a",
 		Percentage: "p", SetPct: "a",
 		Start: "a", Pause: "a", ReturnToBase: "a", Clean: "a", Locate: "a",
-		SetFanSpeed: "a", FanSpeed: "f",
+		SetFanSpeed: "a", FanSpeed: "f", FanSpeeds: []string{"low"},
 	}
 
 	coreKeys := map[string][]string{
@@ -38,7 +38,7 @@ func TestTemplateFormBuildersUseCoreKeys(t *testing.T) {
 		"select":              {"state", "options", "select_option"},
 		"sensor":              {"state", "unit_of_measurement", "device_class", "state_class"},
 		"switch":              {"value_template", "turn_on", "turn_off"},
-		"vacuum":              {"state", "start", "stop", "pause", "return_to_base", "clean_spot", "locate", "set_fan_speed", "fan_speed"},
+		"vacuum":              {"state", "start", "stop", "pause", "return_to_base", "clean_spot", "locate", "set_fan_speed", "fan_speed", "fan_speeds"},
 		"weather":             {"condition", "temperature", "humidity"},
 	}
 
