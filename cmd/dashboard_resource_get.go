@@ -176,7 +176,7 @@ func registerDashResourceGetWithFlags(parentCmd *cobra.Command, cfg DashboardRes
 				urlPath = args[0]
 			}
 			if urlPath == "" {
-				return fmt.Errorf("dashboard URL path is required (use --dashboard flag or first positional argument)")
+				return inputErrorf("dashboard URL path is required (use --dashboard flag or first positional argument)")
 			}
 
 			// Resolve view index (for depth >= 2)
@@ -192,7 +192,7 @@ func registerDashResourceGetWithFlags(parentCmd *cobra.Command, cfg DashboardRes
 					}
 				}
 				if viewIndex < 0 {
-					return fmt.Errorf("view index is required (use --view flag or %s positional argument)", ordinal(argIdx+1))
+					return inputErrorf("view index is required (use --view flag or %s positional argument)", ordinal(argIdx+1))
 				}
 				argIdx++
 			}
@@ -214,7 +214,7 @@ func registerDashResourceGetWithFlags(parentCmd *cobra.Command, cfg DashboardRes
 				}
 			}
 			if itemIndex < 0 {
-				return fmt.Errorf("%s index is required (use --index flag or %s positional argument)", name, ordinal(argIdx+1))
+				return inputErrorf("%s index is required (use --index flag or %s positional argument)", name, ordinal(argIdx+1))
 			}
 
 			textMode := getTextMode()

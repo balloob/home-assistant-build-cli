@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -35,7 +33,7 @@ func runMarketplaceClearNew(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
 	if len(args) == 0 && len(marketplaceClearNewCategories) == 0 {
-		return fmt.Errorf("give a repository or at least one --category")
+		return inputErrorf("give a repository or at least one --category")
 	}
 
 	ws, err := getWSClient()

@@ -119,10 +119,10 @@ func prepareManagementRequest(s managementSpec, f *managementFlags, args []strin
 		}
 		data, err = input.ParseInputExact(f.input.Data, file, f.input.Format)
 		if err != nil || data == nil {
-			return "", nil, fmt.Errorf("invalid JSON/YAML object; use --data or --file (- for stdin)")
+			return "", nil, inputErrorf("invalid JSON/YAML object; use --data or --file (- for stdin)")
 		}
 	} else if s.RequireInput {
-		return "", nil, fmt.Errorf("provide a JSON/YAML object with --data or --file (- for stdin)")
+		return "", nil, inputErrorf("provide a JSON/YAML object with --data or --file (- for stdin)")
 	}
 	if s.Transport == "ws" {
 		for _, key := range []string{"type", "id"} {
@@ -218,9 +218,6 @@ func managementMutationError(err error) error {
 	code, message, _ := classifyError(err)
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) {
 		code = client.ErrCodeConnectionError
-	}
-	if strings.EqualFold(code, client.ErrCodeTimeout) {
-		code = client.ErrCodeTimeout
 	}
 	if code != client.ErrCodeTimeout && code != client.ErrCodeCancelled && code != client.ErrCodeConnectionError {
 		return err
