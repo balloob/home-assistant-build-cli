@@ -95,7 +95,7 @@ they can be used independently or combined in a single verified update.
 | Flag | Behavior |
 | --- | --- |
 | `--entity-id` | Change the ID within the same domain. |
-| `--automatic-entity-id` | Change the ID to the one Home Assistant generates from the area, device, and entity name, using any new name and area from the same command (Home Assistant 2026.12+; on older versions, save the name and area first). |
+| `--automatic-entity-id` | Change the ID to the one Home Assistant would generate from its entity ID settings (by default the area, parent device, device, and entity name), using any new name and area from the same command (Home Assistant 2026.12+; on older versions, save the name and area first). |
 | `--name`, `--icon`, `--device-class` | Set an override; an empty string clears it. Use a device class supported by the entity's domain. |
 | `--main-entity` | Make it the device's main entity (Home Assistant 2026.11+): it has no name of its own, so it shows the device name, and it uses the device's area. `--main-entity=false` restores the integration's name. |
 | `--area` | Set an area ID; an empty string restores area inheritance from the device. |

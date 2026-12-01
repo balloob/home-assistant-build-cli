@@ -46,7 +46,10 @@ func TestAppendStatelessEntitiesNamesLikeHomeAssistant(t *testing.T) {
 		{"user name", map[string]interface{}{"device_id": "dev1", "name": "Reading light", "original_name": "Lamp"}, "Desk Reading light"},
 		{"main entity", map[string]interface{}{"device_id": "dev1", "name": "", "original_name": "Lamp"}, "Desk"},
 		{"no device", map[string]interface{}{"name": nil, "original_name": "Lamp"}, "Lamp"},
-		{"name already includes the device (before 2026.11)", map[string]interface{}{"device_id": "dev1", "has_entity_name": false, "name": nil, "original_name": "Desk lamp"}, "Desk lamp"},
+		{"before 2026.11: device and entity name", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": nil, "original_name": "Lamp"}, "Desk Lamp"},
+		{"before 2026.11: user name", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": "Reading light", "original_name": "Lamp"}, "Reading light"},
+		{"before 2026.11: main entity", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": "", "original_name": "Lamp"}, "Desk"},
+		{"before 2026.11: name includes the device", map[string]interface{}{"device_id": "dev1", "has_entity_name": false, "name": nil, "original_name": "Desk lamp"}, "Desk lamp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.entry["entity_id"] = "light.off"

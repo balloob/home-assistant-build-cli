@@ -21,9 +21,10 @@ Empty name, icon, area, or device-class values clear the override.
 --main-entity makes the entity its device's main entity (Home Assistant 2026.11+):
 it has no name of its own, so it shows the device name, and it uses the device's
 area. --main-entity=false restores the name the integration gives it.
---automatic-entity-id renames the entity to the ID Home Assistant generates from
-the area, device, and entity name. Combining it with a new name or area needs
-Home Assistant 2026.12+; on older versions, save those first.
+--automatic-entity-id renames the entity to the ID Home Assistant would generate
+from its entity ID settings (by default the area, parent device, device, and
+entity name). Combining it with a new name or area needs Home Assistant 2026.12+;
+on older versions, save those first.
 Labels and aliases replace the full list; an empty value clears it.
 Repeat --category scope=id to change category assignments; scope= removes one.
 Use --hidden=false or --disabled=false to unhide or enable an entity.

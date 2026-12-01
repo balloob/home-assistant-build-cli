@@ -23,7 +23,7 @@ func registerEntityUpdateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice("labels", nil, "Replace label IDs (comma-separated or repeated; empty clears all)")
 	cmd.Flags().StringSlice("aliases", nil, "Replace ordered aliases (CSV or repeated; empty clears all)")
 	cmd.Flags().StringArray("category", nil, "Set scope=category_id (repeatable; scope= removes that scope)")
-	cmd.Flags().Bool("automatic-entity-id", false, "Change the entity ID to the one Home Assistant generates from the area, device, and new entity name")
+	cmd.Flags().Bool("automatic-entity-id", false, "Change the entity ID to the one Home Assistant would generate from its entity ID settings, using the new name and area")
 	cmd.Flags().Bool("main-entity", false, "Make it the device's main entity, named after the device and in its area; --main-entity=false restores the integration's name (Home Assistant 2026.11+)")
 	cmd.Flags().Bool("hidden", false, "Hide the entity; --hidden=false unhides it")
 	cmd.Flags().Bool("disabled", false, "Disable the entity; --disabled=false enables it (may require reload/restart)")
@@ -59,7 +59,10 @@ func parseEntityUpdateOptions(cmd *cobra.Command) (entityupdate.Options, error) 
 			*target = &value
 		}
 	}
-	opts.AutomaticEntityID, _ = cmd.Flags().GetBool("automatic-entity-id")
+	var err error
+	if opts.AutomaticEntityID, err = cmd.Flags().GetBool("automatic-entity-id"); err != nil {
+		return opts, err
+	}
 	if cmd.Flags().Changed("category") {
 		values, err := cmd.Flags().GetStringArray("category")
 		if err != nil {

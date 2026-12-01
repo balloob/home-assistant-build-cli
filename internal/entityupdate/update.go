@@ -72,6 +72,9 @@ func Validate(oldID string, opts Options) error {
 	if opts.Name != nil && opts.MainEntity != nil {
 		return fmt.Errorf("use either a name or the main entity setting, not both")
 	}
+	if opts.MainEntity != nil && *opts.MainEntity && opts.AreaID != nil && *opts.AreaID != "" {
+		return fmt.Errorf("a device's main entity uses the device's area; set the area on the device instead")
+	}
 	newID := oldID
 	if opts.EntityID != nil {
 		newID = *opts.EntityID
@@ -225,9 +228,6 @@ func planMainEntity(entry map[string]any, opts Options, params map[string]any, w
 	}
 	if entry["device_id"] == nil {
 		return fmt.Errorf("only an entity with a device can be its device's main entity")
-	}
-	if opts.AreaID != nil && *opts.AreaID != "" {
-		return fmt.Errorf("a device's main entity uses the device's area; set the area on the device instead")
 	}
 	// "" hides the integration's name; without one, no name already does.
 	params["name"] = nil

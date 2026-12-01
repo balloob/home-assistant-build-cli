@@ -258,13 +258,16 @@ func appendStatelessEntities(states []interface{}, registry []interface{}, devic
 		}
 		// Like Home Assistant: the device name, then the entity's own name. An
 		// empty name ("") makes it the device's main entity, named after the device.
-		name, ok := entry["name"].(string)
+		userName, ok := entry["name"].(string)
+		name := userName
 		if !ok {
 			name, _ = entry["original_name"].(string)
 		}
 		deviceID, _ := entry["device_id"].(string)
-		// Before 2026.11, has_entity_name false meant the name already included the device.
-		if device := deviceNames[deviceID]; device != "" && entry["has_entity_name"] != false {
+		// Home Assistant before 2026.11, which still sends has_entity_name, put the
+		// device name first only for has_entity_name entities without a user name.
+		hasEntityName, before2026_11 := entry["has_entity_name"]
+		if device := deviceNames[deviceID]; device != "" && (!before2026_11 || hasEntityName == true && userName == "") {
 			name = strings.TrimSuffix(device+" "+name, " ")
 		}
 		states = append(states, map[string]interface{}{
