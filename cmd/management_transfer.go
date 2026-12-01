@@ -80,7 +80,7 @@ func prepareTransfer(kind string, upload bool, arg string, f *transferFlags) (st
 	switch kind {
 	case "backup":
 		if len(f.agents) == 0 || (!upload && len(f.agents) != 1) {
-			return "", nil, nil, fmt.Errorf("provide --agent (exactly one for downloads)")
+			return "", nil, nil, inputErrorf("provide --agent (exactly one for downloads)")
 		}
 		for _, agent := range f.agents {
 			if strings.TrimSpace(agent) == "" {

@@ -247,7 +247,7 @@ func runBadgeStyleUpdate(cmd *cobra.Command, cfg DashboardResourceConfig, ws int
 		}
 		newItem = entityVal
 	} else {
-		return fmt.Errorf("update data required (use --data, --file, or --entity)")
+		return inputErrorf("update data required (use --data, --file, or --entity)")
 	}
 
 	nav.Items[itemIndex] = newItem
