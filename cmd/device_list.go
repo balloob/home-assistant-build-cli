@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/home-assistant/hab/output"
@@ -91,6 +92,7 @@ func runDeviceList(cmd *cobra.Command, args []string) error {
 			"id":           device["id"],
 			"short_id":     device["short_id"],
 			"name":         device["name"],
+			"name_by_user": device["name_by_user"],
 			"manufacturer": device["manufacturer"],
 			"model":        device["model"],
 			"area_id":      device["area_id"],
@@ -101,6 +103,11 @@ func runDeviceList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	result = deviceListFlags.ApplyLimitMap(result)
+	if deviceListFlags.Brief {
+		for _, item := range result {
+			item["name"] = deviceDisplayName(item)
+		}
+	}
 	if deviceListFlags.RenderBriefMap(result, textMode, "id", "name") {
 		return nil
 	}
@@ -112,7 +119,7 @@ func runDeviceList(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		for _, item := range result {
-			name, _ := item["name"].(string)
+			name := deviceDisplayName(item)
 			id := displayID(item, "id")
 			manufacturer, _ := item["manufacturer"].(string)
 			model, _ := item["model"].(string)
@@ -136,4 +143,11 @@ func runDeviceList(cmd *cobra.Command, args []string) error {
 		output.PrintOutput(result, false, "")
 	}
 	return nil
+}
+
+// deviceDisplayName prefers the user's name, as Home Assistant shows it.
+func deviceDisplayName(device map[string]interface{}) string {
+	byUser, _ := device["name_by_user"].(string)
+	name, _ := device["name"].(string)
+	return cmp.Or(byUser, name)
 }

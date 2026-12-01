@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var entityUpdateFieldFlags = []string{"entity-id", "name", "icon", "area", "labels", "aliases", "category", "device-class", "hidden", "disabled"}
+var entityUpdateFieldFlags = []string{"entity-id", "automatic-entity-id", "name", "main-entity", "icon", "area", "labels", "aliases", "category", "device-class", "hidden", "disabled"}
 
 func registerEntityUpdateFlags(cmd *cobra.Command) {
 	for name, usage := range map[string]string{
@@ -23,6 +23,8 @@ func registerEntityUpdateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice("labels", nil, "Replace label IDs (comma-separated or repeated; empty clears all)")
 	cmd.Flags().StringSlice("aliases", nil, "Replace ordered aliases (CSV or repeated; empty clears all)")
 	cmd.Flags().StringArray("category", nil, "Set scope=category_id (repeatable; scope= removes that scope)")
+	cmd.Flags().Bool("automatic-entity-id", false, "Change the entity ID to the one Home Assistant would generate from its entity ID settings, using the new name and area")
+	cmd.Flags().Bool("main-entity", false, "Make it the device's main entity, named after the device and in its area; --main-entity=false restores the integration's name (Home Assistant 2026.11+)")
 	cmd.Flags().Bool("hidden", false, "Hide the entity; --hidden=false unhides it")
 	cmd.Flags().Bool("disabled", false, "Disable the entity; --disabled=false enables it (may require reload/restart)")
 	cmd.MarkFlagsOneRequired(entityUpdateFieldFlags...)
@@ -48,7 +50,7 @@ func parseEntityUpdateOptions(cmd *cobra.Command) (entityupdate.Options, error) 
 			*target = &value
 		}
 	}
-	for flag, target := range map[string]**bool{"hidden": &opts.Hidden, "disabled": &opts.Disabled} {
+	for flag, target := range map[string]**bool{"main-entity": &opts.MainEntity, "hidden": &opts.Hidden, "disabled": &opts.Disabled} {
 		if cmd.Flags().Changed(flag) {
 			value, err := cmd.Flags().GetBool(flag)
 			if err != nil {
@@ -56,6 +58,10 @@ func parseEntityUpdateOptions(cmd *cobra.Command) (entityupdate.Options, error) 
 			}
 			*target = &value
 		}
+	}
+	var err error
+	if opts.AutomaticEntityID, err = cmd.Flags().GetBool("automatic-entity-id"); err != nil {
+		return opts, err
 	}
 	if cmd.Flags().Changed("category") {
 		values, err := cmd.Flags().GetStringArray("category")

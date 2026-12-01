@@ -51,7 +51,7 @@ func init() {
 func runEntityList(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
-	ws, err := getWSClient()
+	ws, err := getWSClientContext(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -70,9 +70,9 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 		statesErr   error
 	)
 
-	// Only fetch devices when needed: device/area/floor filtering or
-	// text-mode output (which groups entities by device).
-	needDevices := entityListDevice != "" || entityListArea != "" || entityListFloor != "" || textMode
+	// Only fetch devices when needed: device/area/floor filtering,
+	// text-mode output (which groups entities by device), or naming disabled entities.
+	needDevices := entityListDevice != "" || entityListArea != "" || entityListFloor != "" || textMode || entityListIncludeDisabled
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -117,7 +117,7 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 	}
 
 	if entityListIncludeDisabled {
-		states = appendStatelessEntities(states, registry)
+		states = appendStatelessEntities(states, registry, deviceMap, ws.CoreVersion)
 	}
 
 	// Filter and build entity list

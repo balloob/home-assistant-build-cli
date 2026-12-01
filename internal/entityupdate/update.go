@@ -19,12 +19,17 @@ type Store interface {
 	AreaRegistryList() ([]any, error)
 	LabelRegistryList() ([]any, error)
 	CategoryRegistryList(string) ([]any, error)
+	EntityRegistryAutomaticEntityID(string, map[string]any) (string, error)
 }
 
 // Options distinguishes omitted fields from explicit empty values or false.
 type Options struct {
-	EntityID    *string
-	Name        *string
+	EntityID *string
+	// AutomaticEntityID renames to the ID Home Assistant generates from the new name and area.
+	AutomaticEntityID bool
+	Name              *string
+	// MainEntity true saves name "" (Home Assistant 2026.11's main entity marker); false restores the integration name.
+	MainEntity  *bool
 	Icon        *string
 	AreaID      *string
 	DeviceClass *string
@@ -57,8 +62,18 @@ var entityIDPattern = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*\.[a-z0-9]+(_[a
 
 // Validate rejects empty updates, invalid IDs, and domain changes before I/O.
 func Validate(oldID string, opts Options) error {
-	if opts.EntityID == nil && len(updateParams(oldID, opts)) == 0 {
+	empty := !opts.AutomaticEntityID && opts.MainEntity == nil && len(updateParams(oldID, opts)) == 0
+	if opts.EntityID == nil && empty {
 		return fmt.Errorf("provide at least one registry field to update")
+	}
+	if opts.EntityID != nil && opts.AutomaticEntityID {
+		return fmt.Errorf("use either a new entity ID or the automatic entity ID, not both")
+	}
+	if opts.Name != nil && opts.MainEntity != nil {
+		return fmt.Errorf("use either a name or the main entity setting, not both")
+	}
+	if opts.MainEntity != nil && *opts.MainEntity && opts.AreaID != nil && *opts.AreaID != "" {
+		return fmt.Errorf("a device's main entity uses the device's area; set the area on the device instead")
 	}
 	newID := oldID
 	if opts.EntityID != nil {
@@ -72,7 +87,7 @@ func Validate(oldID string, opts Options) error {
 	if oldDomain != newDomain {
 		return fmt.Errorf("the new entity ID must keep the %s domain", oldDomain)
 	}
-	if oldID == newID && len(updateParams(oldID, opts)) == 0 {
+	if oldID == newID && empty {
 		return fmt.Errorf("the new entity ID must differ from the current ID")
 	}
 	return nil
@@ -105,6 +120,34 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		return result, fmt.Errorf("source registry entry is missing its entity_id or unique_id")
 	}
 	params := updateParams(oldID, opts)
+	if err := planMainEntity(entry, opts, params, &result.Warnings); err != nil {
+		return result, err
+	}
+	if err := checkReferences(store, opts); err != nil {
+		return result, err
+	}
+	if opts.AutomaticEntityID {
+		// Send only unsaved values: Home Assistant 2026.11 rejects any overrides.
+		overrides := map[string]any{}
+		for _, key := range []string{"name", "area_id"} {
+			if value, ok := params[key]; ok && !reflect.DeepEqual(value, entry[key]) {
+				overrides[key] = value
+			}
+		}
+		newID, err := store.EntityRegistryAutomaticEntityID(oldID, overrides)
+		if err != nil {
+			return result, fmt.Errorf("get automatic entity ID: %w", err)
+		}
+		result.NewEntityID = newID
+		if newID != oldID {
+			params["new_entity_id"] = newID
+		}
+	}
+	if len(params) == 0 {
+		result.Warnings = append(result.Warnings, "The entity already matches the request; nothing changed.")
+		result.Verified = !plan
+		return result, nil
+	}
 	result.Changes, err = plannedChanges(entry, params)
 	if err != nil {
 		return result, err
@@ -113,9 +156,6 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		if err := planRename(store, &result); err != nil {
 			return result, err
 		}
-	}
-	if err := checkReferences(store, opts); err != nil {
-		return result, err
 	}
 	if opts.Disabled != nil {
 		result.Warnings = append(result.Warnings, "Disabling removes the entity from active use; enabling may require a reload or restart. Verification checks registry settings, not runtime availability.")
@@ -164,6 +204,41 @@ func updateParams(oldID string, opts Options) map[string]any {
 		params["categories"] = categories
 	}
 	return params
+}
+
+// planMainEntity mirrors the Home Assistant UI: a main entity has no name of
+// its own and uses its device's area, because HA rejects an own area on it.
+func planMainEntity(entry map[string]any, opts Options, params map[string]any, warnings *[]string) error {
+	if opts.MainEntity == nil {
+		return nil
+	}
+	original, _ := entry["original_name"].(string)
+	if !*opts.MainEntity {
+		name, ok := entry["name"].(string)
+		if !ok {
+			name = original
+		}
+		if name == "" && original == "" {
+			return fmt.Errorf("the integration gives this entity no name, so it stays its device's main entity; set a name instead")
+		}
+		if name == "" {
+			params["name"] = nil // Restore the integration's name; an entity with a name keeps it.
+		}
+		return nil
+	}
+	if entry["device_id"] == nil {
+		return fmt.Errorf("only an entity with a device can be its device's main entity")
+	}
+	// "" hides the integration's name; without one, no name already does.
+	params["name"] = nil
+	if original != "" {
+		params["name"] = ""
+	}
+	if entry["area_id"] != nil {
+		params["area_id"] = nil
+		*warnings = append(*warnings, "As its device's main entity, it now uses the device's area instead of its own.")
+	}
+	return nil
 }
 
 func planRename(store Store, result *Result) error {
