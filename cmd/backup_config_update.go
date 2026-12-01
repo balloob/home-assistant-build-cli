@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -25,7 +23,7 @@ func runBackupConfigUpdate(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
 	if backupConfigUpdateInput.Data == "" && backupConfigUpdateInput.File == "" {
-		return fmt.Errorf("backup configuration data is required (use --data or --file)")
+		return inputErrorf("backup configuration data is required (use --data or --file)")
 	}
 
 	params, err := backupConfigUpdateInput.Parse()
