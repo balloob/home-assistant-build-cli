@@ -58,18 +58,24 @@ func getESPHomeClient() (client.ESPHomeAPI, error) {
 		return nil, fmt.Errorf("conflicting ESPHome settings: ESPHome app %q is selected, but HAB_ESPHOME_URL is set; unset HAB_ESPHOME_URL to discover the app", app)
 	}
 
-	// Allow overriding the Bearer token for ESPHome specifically.
-	// This is needed when calling through HA Core's ingress proxy from
-	// an app container, where the Supervisor token won't work and a
-	// long-lived access token is required instead.
+	// HAB_ESPHOME_TOKEN or HA_ACCESS_TOKEN can replace the Home Assistant
+	// token for app discovery. HAB_ESPHOME_URL skips discovery, and the
+	// Device Builder accepts only its own session tokens, so there only
+	// HAB_ESPHOME_TOKEN is sent, never a Home Assistant token. With
+	// HAB_ESPHOME_SESSION the URL is an ingress URL, where the session alone
+	// authenticates and Authorization would reach the app, so nothing is sent.
 	token := creds.AccessToken
-	if t := os.Getenv("HAB_ESPHOME_TOKEN"); t != "" {
-		token = t
+	switch {
+	case esphomeURL != "" && (esphomeSession != "" || os.Getenv("HAB_ESPHOME_TOKEN") == ""):
+		token = ""
+		noteResolution("esphome_token_source", "none")
+	case os.Getenv("HAB_ESPHOME_TOKEN") != "":
+		token = os.Getenv("HAB_ESPHOME_TOKEN")
 		noteResolution("esphome_token_source", "HAB_ESPHOME_TOKEN")
-	} else if t := os.Getenv("HA_ACCESS_TOKEN"); t != "" {
-		token = t
+	case os.Getenv("HA_ACCESS_TOKEN") != "":
+		token = os.Getenv("HA_ACCESS_TOKEN")
 		noteResolution("esphome_token_source", "HA_ACCESS_TOKEN")
-	} else {
+	default:
 		noteResolution("esphome_token_source", "home_assistant_credentials")
 	}
 	if esphomeURL != "" {

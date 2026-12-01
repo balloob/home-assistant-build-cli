@@ -1185,10 +1185,10 @@ Use `--config <dir>` to point `hab` at a different config directory.
 - `HAB_SKIP_UPDATE_CHECK`: disable automatic update checks
 - `HAB_ESPHOME_URL`: ESPHome Device Builder URL
 - `HAB_ESPHOME_APP`: ESPHome app slug to discover through ingress, e.g. `5c53de3b_esphome-dev` (same as `--esphome-app`)
-- `HAB_ESPHOME_TOKEN`: Bearer token for ESPHome
+- `HAB_ESPHOME_TOKEN`: ESPHome Device Builder session token, sent only with `HAB_ESPHOME_URL` and no `HAB_ESPHOME_SESSION`; without `HAB_ESPHOME_URL`, it replaces the Home Assistant token for app discovery
 - `HAB_ESPHOME_SESSION`: ingress session token for ESPHome access through Home Assistant
 - `HAB_ESPTOOL_BIN`: path to the `esptool` binary used by ESPHome serial commands
-- `HA_ACCESS_TOKEN`: alternate token source for ESPHome commands
+- `HA_ACCESS_TOKEN`: alternate Home Assistant token for ESPHome app discovery
 - `SUPERVISOR_TOKEN`: Home Assistant Supervisor token fallback when running inside an add-on or app
 
 ## Development

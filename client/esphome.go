@@ -20,7 +20,7 @@ import (
 // The Device Builder may be accessed directly or via the HA Supervisor ingress proxy.
 type ESPHomeClient struct {
 	BaseURL        string
-	Token          string // HA bearer token (used for ingress proxy auth)
+	Token          string // Device Builder session token, only for a direct Device Builder URL
 	IngressSession string // Ingress session cookie value (for HA ingress proxy)
 	Timeout        time.Duration
 	VerifySSL      bool
@@ -114,7 +114,8 @@ type ESPHomeStreamEvent struct {
 
 // NewESPHomeClient creates a new ESPHome Device Builder client.
 // baseURL should be the full ingress URL or direct Device Builder URL.
-// token is the HA bearer token (used when proxying through ingress).
+// token is a Device Builder session token; leave it empty for an ingress URL,
+// which forwards Authorization to the app.
 func NewESPHomeClient(baseURL, token string) *ESPHomeClient {
 	return &ESPHomeClient{
 		BaseURL:   strings.TrimRight(baseURL, "/"),
@@ -662,17 +663,18 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 }
 
 // GetESPHomeClient creates a fully configured ESPHomeClient by resolving the URL.
-// If esphomeURL is set, it is used directly with the optional esphomeSession.
-// Otherwise, auto-discovers via HA and creates an ingress session.
-func GetESPHomeClient(esphomeURL, esphomeSession, app, haBaseURL, haToken string) (*ESPHomeClient, error) {
+// If esphomeURL is set, it is used directly with the optional esphomeSession,
+// and token is a Device Builder session token, empty with a session. Otherwise, it discovers the app
+// via HA with token as the HA access token and creates an ingress session.
+func GetESPHomeClient(esphomeURL, esphomeSession, app, haBaseURL, token string) (*ESPHomeClient, error) {
 	if esphomeURL != "" {
-		c := NewESPHomeClient(strings.TrimRight(esphomeURL, "/"), haToken)
+		c := NewESPHomeClient(strings.TrimRight(esphomeURL, "/"), token)
 		c.IngressSession = esphomeSession
 		return c, nil
 	}
 
 	// Auto-discover via HA ingress
-	info, err := DiscoverESPHomeIngress(haBaseURL, haToken, app)
+	info, err := DiscoverESPHomeIngress(haBaseURL, token, app)
 	if err != nil {
 		return nil, err
 	}

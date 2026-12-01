@@ -53,7 +53,7 @@ func (c *ESPHomeClient) call(command string, args map[string]any, onEvent func(e
 			details := map[string]any{"status_code": resp.StatusCode}
 			switch {
 			case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-				return nil, &APIError{Code: ErrCodeAuthenticationError, Message: fmt.Sprintf("ESPHome Device Builder refused the connection with status %d; check the Home Assistant login or HAB_ESPHOME_TOKEN", resp.StatusCode), Details: details}
+				return nil, &APIError{Code: ErrCodeAuthenticationError, Message: fmt.Sprintf("ESPHome Device Builder refused the connection with status %d; check the Home Assistant login, HAB_ESPHOME_SESSION or HAB_ESPHOME_TOKEN", resp.StatusCode), Details: details}
 			case resp.StatusCode >= http.StatusInternalServerError:
 				// Home Assistant ingress answers 5xx while the app is stopped or starting.
 				return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("ESPHome Device Builder is not available (status %d); check that the ESPHome app is running", resp.StatusCode), Details: details}

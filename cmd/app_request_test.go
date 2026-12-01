@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/home-assistant/hab/auth"
+	"github.com/home-assistant/hab/client"
 )
 
 // appIngressTestServer fakes Home Assistant with one running app, "demo",
@@ -120,6 +121,9 @@ func TestAppRequestWebSocket(t *testing.T) {
 			return
 		}
 		defer conn.Close()
+		if r.URL.Path == "/drop" {
+			return
+		}
 		_, message, _ := conn.ReadMessage()
 		_ = conn.WriteMessage(websocket.TextMessage, message)
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("plain"))
@@ -142,6 +146,23 @@ func TestAppRequestWebSocket(t *testing.T) {
 	}
 	if message, ok := envelope.Data.Messages[0].(map[string]any); !ok || message["command"] != "ping" {
 		t.Fatalf("JSON message not parsed: %s", out)
+	}
+
+	// The app closes the socket after two replies without a close frame.
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send", "update", "--count", "3")
+	if err == nil {
+		t.Fatal("interrupted send reported success")
+	}
+	if code, _, details := classifyError(err); code != client.ErrCodeConnectionError || details["category"] != "unknown_outcome" || details["retryable"] != false {
+		t.Fatalf("interrupted send: %v, %v", err, details)
+	}
+
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/drop", "--websocket")
+	if err == nil {
+		t.Fatal("interrupted listen reported success")
+	}
+	if code, _, details := classifyError(err); code != client.ErrCodeConnectionError || details["category"] == "unknown_outcome" {
+		t.Fatalf("interrupted listen: %v, %v", err, details)
 	}
 
 	// gorilla refuses this header before dialing, so nothing reached the app.
