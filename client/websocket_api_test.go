@@ -76,7 +76,11 @@ func TestEntityRegistryAutomaticEntityID(t *testing.T) {
 			if err := ws.Connect(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = ws.Close() }()
+			t.Cleanup(func() {
+				if err := ws.Close(); err != nil {
+					t.Errorf("close WebSocket: %v", err)
+				}
+			})
 			got, err := ws.EntityRegistryAutomaticEntityID("switch.old", tc.overrides)
 			if got != tc.want || (err == nil) != (tc.want != "") || (err != nil && strings.Contains(err.Error(), "2026.12") != tc.hint) {
 				t.Fatalf("got %q, err %v", got, err)
