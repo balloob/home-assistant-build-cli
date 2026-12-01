@@ -153,7 +153,7 @@ func (a *AppIngress) header(header http.Header) http.Header {
 func (a *AppIngress) Request(method, path string, header http.Header, body []byte) (*AppResponse, error) {
 	req, err := http.NewRequest(method, a.URL+strings.TrimPrefix(path, "/"), bytes.NewReader(body))
 	if err != nil {
-		return nil, &APIError{Code: ErrCodeInputError, Message: fmt.Sprintf("invalid request: %s", err)}
+		return nil, &APIError{Code: ErrCodeInputError, Message: "invalid app request"}
 	}
 	req.Header = a.header(header)
 	httpClient := &http.Client{
@@ -162,21 +162,26 @@ func (a *AppIngress) Request(method, path string, header http.Header, body []byt
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			return nil, &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", a.Timeout)}
-		}
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: "request to the app failed: " + err.Error()}
+		return nil, a.requestError(err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxAppResponseBytes+1))
 	if err != nil {
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to read the app's response: %s", err)}
+		return nil, a.requestError(err)
 	}
 	if len(data) > MaxAppResponseBytes {
 		return &AppResponse{Status: resp.StatusCode, Header: resp.Header, TooLarge: true}, nil
 	}
 	return &AppResponse{Status: resp.StatusCode, Header: resp.Header, Body: data}, nil
+}
+
+// Transport errors can contain the ingress URL and user-supplied query credentials.
+func (a *AppIngress) requestError(err error) *APIError {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &APIError{Code: ErrCodeTimeout, Message: fmt.Sprintf("the app did not answer within %s", a.Timeout)}
+	}
+	return &APIError{Code: ErrCodeConnectionError, Message: "connection to the app failed"}
 }
 
 // WebSocket connects to a WebSocket of the app, sends each message as a text
@@ -199,16 +204,20 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 				StatusCode: resp.StatusCode,
 			}
 		}
-		return nil, &APIError{Code: ErrCodeConnectionError, Message: "WebSocket connection to the app failed: " + err.Error()}
+		return nil, a.requestError(err)
 	}
 	defer conn.Close()
 	conn.SetReadLimit(MaxAppResponseBytes)
 
+	if err := conn.SetWriteDeadline(time.Now().Add(a.Timeout)); err != nil {
+		return nil, a.requestError(err)
+	}
+
 	for i, message := range send {
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
 			return nil, &APIError{
-				Code:         ErrCodeConnectionError,
-				Message:      fmt.Sprintf("The connection failed while sending message %d of %d; the app may have acted on the earlier ones. Check the app's state before retrying.", i+1, len(send)),
+				Code:         a.requestError(err).Code,
+				Message:      fmt.Sprintf("Could not finish sending message %d of %d. Check the app's state before retrying.", i+1, len(send)),
 				Category:     "unknown_outcome",
 				Details:      map[string]any{"retryable": false, "cause": err.Error()},
 				SuggestedFix: "Read the affected resource before retrying.",

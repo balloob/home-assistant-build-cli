@@ -195,3 +195,31 @@ func TestAppIngressWebSocket(t *testing.T) {
 		t.Fatalf("refused upgrade: %v", err)
 	}
 }
+
+func TestAppIngressTransportErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/body" {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	ingress := AppIngress{URL: server.URL + "/", Timeout: 100 * time.Millisecond}
+
+	_, err := ingress.Request(http.MethodGet, "body", nil, nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeTimeout {
+		t.Fatalf("HTTP response body timeout: %v", err)
+	}
+	_, err = ingress.WebSocket("ws", nil, nil, 1, time.Second)
+	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeTimeout {
+		t.Fatalf("WebSocket handshake timeout: %v", err)
+	}
+
+	server.Close()
+	_, err = ingress.Request(http.MethodGet, "private-route?apikey=private-query", nil, nil)
+	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeConnectionError || strings.Contains(err.Error(), "private-") {
+		t.Fatalf("HTTP transport error: %v", err)
+	}
+}
