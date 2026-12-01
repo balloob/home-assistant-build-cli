@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -133,6 +134,29 @@ func (c *WebSocketClient) EntityRegistryGet(entityID string) (map[string]interfa
 // EntityRegistryUpdate updates an entity
 func (c *WebSocketClient) EntityRegistryUpdate(entityID string, params map[string]interface{}) (map[string]interface{}, error) {
 	return c.mergeAndSend("config/entity_registry/update", "entity_id", entityID, params)
+}
+
+// EntityRegistryAutomaticEntityID returns the entity ID Home Assistant would
+// generate for an entity, using overrides (name, area_id) instead of stored values.
+func (c *WebSocketClient) EntityRegistryAutomaticEntityID(entityID string, overrides map[string]interface{}) (string, error) {
+	params := map[string]interface{}{"entity_ids": []string{entityID}}
+	if len(overrides) > 0 {
+		params["overrides"] = map[string]interface{}{entityID: overrides}
+	}
+	result, err := c.sendMapCommand("config/entity_registry/get_automatic_entity_ids", params)
+	var apiErr *APIError
+	if len(overrides) > 0 && errors.As(err, &apiErr) && apiErr.Code == "invalid_format" {
+		// Home Assistant added overrides in 2026.12; 2026.11 rejects the key.
+		return "", fmt.Errorf("%w (Home Assistant before 2026.12 can't use an unsaved name or area: save those first, then request the automatic entity ID alone)", err)
+	}
+	if err != nil {
+		return "", err
+	}
+	id, _ := result[entityID].(string)
+	if id == "" {
+		return "", fmt.Errorf("home assistant returned no automatic entity ID for %s", entityID)
+	}
+	return id, nil
 }
 
 // ZoneList returns all zones

@@ -69,11 +69,7 @@ func buildDeviceMaps(devices []interface{}) (deviceNames map[string]string, devi
 	for _, d := range devices {
 		if device, ok := d.(map[string]interface{}); ok {
 			deviceID, _ := device["id"].(string)
-			name, _ := device["name"].(string)
-			nameByUser, _ := device["name_by_user"].(string)
-			if nameByUser != "" {
-				deviceNames[deviceID] = nameByUser
-			} else if name != "" {
+			if name := deviceDisplayName(device); name != "" {
 				deviceNames[deviceID] = name
 			}
 			if areaID, _ := device["area_id"].(string); areaID != "" {
@@ -240,8 +236,9 @@ func filterAndBuildEntities(
 
 // appendStatelessEntities appends a state-shaped entry (state nil) for each
 // registry entry that has no state, such as disabled entities, so they go
-// through the same filters as live entities.
-func appendStatelessEntities(states []interface{}, registry []interface{}) []interface{} {
+// through the same filters as live entities. deviceNames maps device IDs to
+// display names for the friendly name.
+func appendStatelessEntities(states []interface{}, registry []interface{}, deviceNames map[string]string) []interface{} {
 	seen := make(map[string]bool, len(states))
 	for _, s := range states {
 		if state, ok := s.(map[string]interface{}); ok {
@@ -259,9 +256,19 @@ func appendStatelessEntities(states []interface{}, registry []interface{}) []int
 		if entityID == "" || seen[entityID] {
 			continue
 		}
-		name, _ := entry["name"].(string)
-		if name == "" {
+		// Like Home Assistant: the device name, then the entity's own name. An
+		// empty name ("") makes it the device's main entity, named after the device.
+		userName, ok := entry["name"].(string)
+		name := userName
+		if !ok {
 			name, _ = entry["original_name"].(string)
+		}
+		deviceID, _ := entry["device_id"].(string)
+		// Home Assistant before 2026.11, which still sends has_entity_name, put the
+		// device name first only for has_entity_name entities without a user name.
+		hasEntityName, before2026_11 := entry["has_entity_name"]
+		if device := deviceNames[deviceID]; device != "" && (!before2026_11 || hasEntityName == true && userName == "") {
+			name = strings.TrimSuffix(device+" "+name, " ")
 		}
 		states = append(states, map[string]interface{}{
 			"entity_id":  entityID,
