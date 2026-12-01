@@ -59,7 +59,7 @@ func runCategoryRemove(cmd *cobra.Command, args []string) error {
 		noteResolution("category_scope", "flag")
 	}
 	if scope == "" {
-		return fmt.Errorf("cannot infer scope from entity_id '%s'. Use --scope to specify: automation, script, scene, helpers", entityID)
+		return inputErrorf("cannot infer scope from entity_id '%s'. Use --scope to specify: automation, script, scene, helpers", entityID)
 	}
 	if !validCategoryScopes[scope] {
 		return fmt.Errorf("invalid scope '%s'. Valid values: automation, script, scene, helpers", scope)

@@ -251,7 +251,7 @@ func (c *idCatalog) calendar(scope string) ([]any, string, error) {
 	// window is part of the namespace and must be supplied for prefix deletion.
 	parts := strings.Split(scope, "\n")
 	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
-		return nil, "", fmt.Errorf("calendar UID prefixes require --start and --end matching the discovery window")
+		return nil, "", inputErrorf("calendar UID prefixes require --start and --end matching the discovery window")
 	}
 	rest, err := c.http()
 	if err != nil {

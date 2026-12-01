@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 )
 
@@ -39,7 +37,7 @@ func runTodoUpdate(cmd *cobra.Command, args []string) error {
 
 	if !cmd.Flags().Changed("summary") && !cmd.Flags().Changed("due") &&
 		!cmd.Flags().Changed("description") && !cmd.Flags().Changed("status") {
-		return fmt.Errorf("at least one of --summary, --due, --description, or --status must be specified")
+		return inputErrorf("at least one of --summary, --due, --description, or --status must be specified")
 	}
 
 	data := map[string]interface{}{
