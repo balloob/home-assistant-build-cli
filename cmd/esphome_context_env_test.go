@@ -9,7 +9,7 @@ import (
 )
 
 func TestESPHomeEnvOverridesRejectedForNamedContext(t *testing.T) {
-	for _, name := range []string{"HAB_URL", "HAB_TOKEN", "HAB_REFRESH_TOKEN", config.ContextEnv, "HAB_ESPHOME_URL", "HAB_ESPHOME_TOKEN", "HA_ACCESS_TOKEN"} {
+	for _, name := range []string{"HAB_URL", "HAB_TOKEN", "HAB_REFRESH_TOKEN", config.ContextEnv, "HAB_ESPHOME_URL", "HAB_ESPHOME_TOKEN", "HA_ACCESS_TOKEN", "HAB_ESPHOME_APP"} {
 		t.Setenv(name, "")
 	}
 	root := t.TempDir()
@@ -39,5 +39,11 @@ func TestESPHomeEnvOverridesRejectedForNamedContext(t *testing.T) {
 	useLoginManager(t, auth.NewContextManager(root, ""))
 	if _, err := getESPHomeClient(); err != nil {
 		t.Fatalf("default context: %v", err)
+	}
+
+	// An app slug only applies to discovery, so it can't be combined with a fixed URL.
+	t.Setenv("HAB_ESPHOME_APP", "5c53de3b_esphome-dev")
+	if _, err := getESPHomeClient(); err == nil || !strings.Contains(err.Error(), "conflicting ESPHome settings") {
+		t.Fatalf("app with URL: err = %v", err)
 	}
 }
