@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"sync"
 
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -57,54 +59,23 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 	}
 	defer ws.Close()
 
-	// Fetch registry data, device data, states (and optionally areas)
-	// concurrently — these are independent API calls over the same WS
-	// connection which supports multiple in-flight requests.
-	var (
-		registry []interface{}
-		devices  []interface{}
-		states   []interface{}
-		areas    []interface{}
+	filter := entityFilterCriteria{
+		EntityID:    entityListID,
+		Domain:      entityListDomain,
+		Area:        entityListArea,
+		Floor:       entityListFloor,
+		Label:       entityListLabel,
+		Device:      entityListDevice,
+		DeviceClass: entityListDeviceClass,
 
-		registryErr error
-		statesErr   error
-	)
-
-	// Only fetch devices when needed: device/area/floor filtering,
-	// text-mode output (which groups entities by device), or naming disabled entities.
-	needDevices := entityListDevice != "" || entityListArea != "" || entityListFloor != "" || textMode || entityListIncludeDisabled
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		registry, registryErr = ws.EntityRegistryList()
-	}()
-	go func() {
-		defer wg.Done()
-		states, statesErr = ws.GetStates()
-	}()
-	if needDevices {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			devices, _ = ws.DeviceRegistryList()
-		}()
+		IncludeDisabled: entityListIncludeDisabled,
 	}
-	if entityListFloor != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			areas, _ = ws.AreaRegistryList()
-		}()
-	}
-	wg.Wait()
-
-	if registryErr != nil {
-		return registryErr
-	}
-	if statesErr != nil {
-		return statesErr
+	// Full text output groups entities under device names, and disabled
+	// entities are named after their device. Counts show no names.
+	needDeviceNames := !entityListFlags.Count && (entityListIncludeDisabled || (textMode && !entityListFlags.Brief))
+	registry, states, devices, areas, err := fetchEntityList(ws, filter, needDeviceNames)
+	if err != nil {
+		return err
 	}
 
 	// Build lookup maps
@@ -120,18 +91,7 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 		states = appendStatelessEntities(states, registry, deviceMap, ws.CoreVersion)
 	}
 
-	// Filter and build entity list
-	entities := filterAndBuildEntities(states, registryMap, deviceAreaMap, areaFloorMap, entityFilterCriteria{
-		EntityID:    entityListID,
-		Domain:      entityListDomain,
-		Area:        entityListArea,
-		Floor:       entityListFloor,
-		Label:       entityListLabel,
-		Device:      entityListDevice,
-		DeviceClass: entityListDeviceClass,
-
-		IncludeDisabled: entityListIncludeDisabled,
-	})
+	entities := filterAndBuildEntities(states, registryMap, deviceAreaMap, areaFloorMap, filter)
 
 	// Count mode
 	if entityListFlags.RenderCount(len(entities), textMode) {
@@ -175,4 +135,41 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 		output.PrintOutput(entities, false, "")
 	}
 	return nil
+}
+
+// fetchEntityList fetches the entity registry and states, plus the device
+// registry for the area and floor filters or for needDeviceNames, and the area
+// registry for the floor filter. The calls run concurrently over one WebSocket
+// connection, which supports multiple in-flight requests.
+func fetchEntityList(ws client.WebSocketAPI, filter entityFilterCriteria, needDeviceNames bool) (registry, states, devices, areas []any, err error) {
+	// Entities without an area of their own take their device's, so the area
+	// and floor filters cannot work without devices.
+	filterByArea := filter.Area != "" || filter.Floor != ""
+
+	var registryErr, statesErr, devicesErr, areasErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); registry, registryErr = ws.EntityRegistryList() }()
+	go func() { defer wg.Done(); states, statesErr = ws.GetStates() }()
+	if filterByArea || needDeviceNames {
+		wg.Add(1)
+		go func() { defer wg.Done(); devices, devicesErr = ws.DeviceRegistryList() }()
+	}
+	if filter.Floor != "" {
+		wg.Add(1)
+		go func() { defer wg.Done(); areas, areasErr = ws.AreaRegistryList() }()
+	}
+	wg.Wait()
+
+	if err := cmp.Or(registryErr, statesErr, areasErr); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if devicesErr != nil {
+		if filterByArea {
+			return nil, nil, nil, nil, devicesErr
+		}
+		// Device names only label the output, so list the entities without them.
+		noteFallback("device registry fetch failed; returned entities without device names")
+	}
+	return registry, states, devices, areas, nil
 }
