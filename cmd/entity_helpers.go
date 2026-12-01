@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/home-assistant/hab/output"
+	"github.com/home-assistant/hab/update"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -69,11 +70,7 @@ func buildDeviceMaps(devices []interface{}) (deviceNames map[string]string, devi
 	for _, d := range devices {
 		if device, ok := d.(map[string]interface{}); ok {
 			deviceID, _ := device["id"].(string)
-			name, _ := device["name"].(string)
-			nameByUser, _ := device["name_by_user"].(string)
-			if nameByUser != "" {
-				deviceNames[deviceID] = nameByUser
-			} else if name != "" {
+			if name := deviceDisplayName(device); name != "" {
 				deviceNames[deviceID] = name
 			}
 			if areaID, _ := device["area_id"].(string); areaID != "" {
@@ -240,8 +237,10 @@ func filterAndBuildEntities(
 
 // appendStatelessEntities appends a state-shaped entry (state nil) for each
 // registry entry that has no state, such as disabled entities, so they go
-// through the same filters as live entities.
-func appendStatelessEntities(states []interface{}, registry []interface{}) []interface{} {
+// through the same filters as live entities. deviceNames maps device IDs to
+// display names for the friendly name.
+func appendStatelessEntities(states []interface{}, registry []interface{}, deviceNames map[string]string, coreVersion string) []interface{} {
+	unprefixedNames := update.CompareVersions(coreVersion, "2026.4") >= 0
 	seen := make(map[string]bool, len(states))
 	for _, s := range states {
 		if state, ok := s.(map[string]interface{}); ok {
@@ -259,9 +258,31 @@ func appendStatelessEntities(states []interface{}, registry []interface{}) []int
 		if entityID == "" || seen[entityID] {
 			continue
 		}
-		name, _ := entry["name"].(string)
-		if name == "" {
+		// Like Home Assistant: the device name, then the entity's own name. An
+		// empty name ("") makes it the device's main entity, named after the device.
+		userName, hasUserName := entry["name"].(string)
+		name := userName
+		if !hasUserName {
 			name, _ = entry["original_name"].(string)
+		}
+		deviceID, _ := entry["device_id"].(string)
+		// Core 2026.4 began returning unprefixed original names. Core 2026.10
+		// also uses the device name for an explicit empty override.
+		hasEntityName, legacy := entry["has_entity_name"]
+		_, supportsEmptyOverride := entry["next_name_part"]
+		var prefixDevice bool
+		switch {
+		case !legacy:
+			prefixDevice = true
+		case supportsEmptyOverride:
+			prefixDevice = userName == ""
+		case unprefixedNames:
+			prefixDevice = !hasUserName
+		default:
+			prefixDevice = hasEntityName == true && userName == ""
+		}
+		if device := deviceNames[deviceID]; device != "" && prefixDevice {
+			name = strings.TrimSuffix(device+" "+name, " ")
 		}
 		states = append(states, map[string]interface{}{
 			"entity_id":  entityID,

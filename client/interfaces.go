@@ -107,6 +107,7 @@ type EntityRegistryAPI interface {
 	EntityRegistryList() ([]interface{}, error)
 	EntityRegistryGet(entityID string) (map[string]interface{}, error)
 	EntityRegistryUpdate(entityID string, params map[string]interface{}) (map[string]interface{}, error)
+	EntityRegistryAutomaticEntityID(entityID string, overrides map[string]interface{}) (string, error)
 }
 
 // ZoneAPI provides CRUD operations on zones.

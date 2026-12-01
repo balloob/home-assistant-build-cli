@@ -112,3 +112,14 @@ func TestEntityUpdateRequiresAField(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityUpdateParsesMainEntityAndAutomaticID(t *testing.T) {
+	cmd := newEntityUpdateCommand()
+	if err := cmd.ParseFlags([]string{"--main-entity=false", "--automatic-entity-id"}); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := parseEntityUpdateOptions(cmd)
+	if err != nil || opts.MainEntity == nil || *opts.MainEntity || !opts.AutomaticEntityID || opts.Name != nil {
+		t.Fatalf("incorrect options: %+v err=%v", opts, err)
+	}
+}
