@@ -264,10 +264,12 @@ func appendStatelessEntities(states []interface{}, registry []interface{}, devic
 			name, _ = entry["original_name"].(string)
 		}
 		deviceID, _ := entry["device_id"].(string)
-		// Home Assistant before 2026.11, which still sends has_entity_name, put the
-		// device name first only for has_entity_name entities without a user name.
+		// Core 2026.10 sends unprefixed registry names. Earlier versions can
+		// include the device name in original_name for legacy entities.
 		hasEntityName, before2026_11 := entry["has_entity_name"]
-		if device := deviceNames[deviceID]; device != "" && (!before2026_11 || hasEntityName == true && userName == "") {
+		_, sendsUnprefixedName := entry["next_name_part"]
+		prefixDevice := !before2026_11 || userName == "" && (sendsUnprefixedName || hasEntityName == true)
+		if device := deviceNames[deviceID]; device != "" && prefixDevice {
 			name = strings.TrimSuffix(device+" "+name, " ")
 		}
 		states = append(states, map[string]interface{}{

@@ -49,6 +49,8 @@ func TestAppendStatelessEntitiesNamesLikeHomeAssistant(t *testing.T) {
 		{"before 2026.11: device and entity name", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": nil, "original_name": "Lamp"}, "Desk Lamp"},
 		{"before 2026.11: user name", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": "Reading light", "original_name": "Lamp"}, "Reading light"},
 		{"before 2026.11: main entity", map[string]interface{}{"device_id": "dev1", "has_entity_name": true, "name": "", "original_name": "Lamp"}, "Desk"},
+		{"2026.10: unprefixed legacy name", map[string]interface{}{"device_id": "dev1", "has_entity_name": false, "next_name_part": nil, "name": nil, "original_name": "Lamp"}, "Desk Lamp"},
+		{"2026.10: main entity with legacy name", map[string]interface{}{"device_id": "dev1", "has_entity_name": false, "next_name_part": nil, "name": "", "original_name": "Lamp"}, "Desk"},
 		{"before 2026.11: name includes the device", map[string]interface{}{"device_id": "dev1", "has_entity_name": false, "name": nil, "original_name": "Desk lamp"}, "Desk lamp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
