@@ -49,4 +49,19 @@ All mutations support `--plan` and its alias `--dry-run`. Plans perform local ch
 
 Mutations wait up to ten minutes by default. Use `--timeout` to change the limit. A timeout or interrupted connection does not cancel an operation on Supervisor. Check the app state before retrying. Create a backup before updates or removal.
 
+## Query an app's API
+
+Many apps expose their API only through Home Assistant ingress. `app request` reaches it the way the app's web UI does:
+
+```bash
+hab app request ccab4aaf_frigate /api/stats --json
+hab app request a0d7b954_adguard /control/status --json
+hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
+hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2 --json
+```
+
+The path is relative to the app and may carry a query string. HTTP returns the status, headers, and body, with JSON bodies parsed. A status of 400 or more fails the command, and the error details hold the full response. Redirects are not followed. `--timeout` (default 30s) limits the wait for the HTTP answer, WebSocket handshake, or WebSocket writes. `--websocket` sends each `--send` message, then collects what the app sends until `--count` messages arrive, `--listen` (default 5s) elapses, or the app closes the connection. A body over 10 MiB is not shown, and a WebSocket message over 10 MiB ends the connection.
+
+The app must be installed, running, and have ingress. The ingress session is never printed and the Home Assistant token is not sent to the app. Credential headers such as `Authorization` and `Set-Cookie` are hidden in output and plans, and so are credential query parameters such as `apikey` in plans. GET, HEAD, OPTIONS, and listen-only WebSockets only read; other methods and `--send` may change the app, and an interrupted change reports an unknown outcome instead of a retryable error. DELETE requires confirmation; `--force` skips it. Text output shortens nested JSON, so use `--json` to read a body in full.
+
 Use `hab guide management` for integration and repair flows, Assist, statistics, app administration, host and network settings, mounts, credentials, archive transfers, core settings, and media.

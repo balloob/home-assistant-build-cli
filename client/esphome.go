@@ -594,12 +594,6 @@ func (c *ESPHomeClient) buildWSURL(path string) (string, error) {
 	return parsed.String(), nil
 }
 
-// ESPHomeIngressInfo contains the discovered ingress URL and session token.
-type ESPHomeIngressInfo struct {
-	URL     string
-	Session string
-}
-
 // knownESPHomeApps are the app slugs discovery tries, in order: the official
 // stable, beta and dev releases, then the community app.
 var knownESPHomeApps = []string{"5c53de3b_esphome", "5c53de3b_esphome-beta", "5c53de3b_esphome-dev", "a0d7b954_esphome"}
@@ -609,7 +603,7 @@ var knownESPHomeApps = []string{"5c53de3b_esphome", "5c53de3b_esphome-beta", "5c
 // This works with long-lived access tokens.
 // baseURL is the HA instance URL, token is the HA access token. app is the
 // app slug to use; when empty, the first running app of knownESPHomeApps is used.
-func DiscoverESPHomeIngress(baseURL, token, app string) (*ESPHomeIngressInfo, error) {
+func DiscoverESPHomeIngress(baseURL, token, app string) (*AppIngress, error) {
 	base := strings.TrimRight(baseURL, "/")
 
 	// Use WebSocket API to query Supervisor addon info.
@@ -630,73 +624,32 @@ func DiscoverESPHomeIngress(baseURL, token, app string) (*ESPHomeIngressInfo, er
 	reason := "it has no ingress" // why an explicitly selected app was skipped
 	for _, slug := range slugs {
 		log.WithField("slug", slug).Debug("Trying ESPHome app slug via WebSocket")
-
-		result, err := ws.SendCommand("supervisor/api", map[string]any{
-			"endpoint": fmt.Sprintf("/addons/%s/info", slug),
-			"method":   "get",
-		})
-		if err != nil {
+		info, err := getAppInfo(ws, slug)
+		switch {
+		case err != nil:
 			log.WithError(err).Debug("Supervisor API call failed for slug")
 			reason = err.Error()
 			continue
-		}
-
-		// result should be a map with addon info
-		data, ok := result.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		// The Supervisor also answers for store apps that are not installed, with no version.
-		if version, _ := data["version"].(string); version == "" {
+		case !info.installed:
 			reason = "it is not installed"
 			continue
-		}
-
-		state, _ := data["state"].(string)
-		if state != "started" && state != "" {
-			stopped = append(stopped, fmt.Sprintf("%s (state: %s)", slug, state))
+		case !info.running():
+			stopped = append(stopped, fmt.Sprintf("%s (state: %s)", slug, info.state))
+			continue
+		case info.ingressPath == "":
 			continue
 		}
 
-		ingressPath, _ := data["ingress_url"].(string)
-		if ingressPath == "" {
-			ingressPath, _ = data["ingress_entry"].(string)
-		}
-		if ingressPath == "" {
-			continue
-		}
-
-		ingressURL := base + ingressPath
-		log.WithField("url", ingressURL).Debug("Discovered ESPHome ingress URL")
-
-		// Create an ingress session so we can authenticate requests through the proxy.
-		sessionResult, err := ws.SendCommand("supervisor/api", map[string]any{
-			"endpoint": "/ingress/session",
-			"method":   "post",
-		})
+		url := ingressURL(base, info.ingressPath)
+		log.WithField("url", url).Debug("Discovered ESPHome ingress URL")
+		session, err := createIngressSession(ws)
 		if err != nil {
-			return nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to create ingress session: %s", err)}
+			return nil, err
 		}
-
-		sessionData, ok := sessionResult.(map[string]any)
-		if !ok {
-			return nil, &APIError{Code: ErrCodeAPIError, Message: "unexpected ingress session response"}
-		}
-		session, _ := sessionData["session"].(string)
-		if session == "" {
-			return nil, &APIError{Code: ErrCodeAPIError, Message: "empty ingress session token returned"}
-		}
-
-		log.Debug("Created ingress session successfully")
 		if len(stopped) > 0 {
 			log.Warnf("Using ESPHome app %s; not running: %s", slug, strings.Join(stopped, ", "))
 		}
-
-		return &ESPHomeIngressInfo{
-			URL:     ingressURL,
-			Session: session,
-		}, nil
+		return &AppIngress{URL: url, Session: session, Timeout: DefaultTimeout}, nil
 	}
 
 	if len(stopped) > 0 {

@@ -88,6 +88,7 @@ todo items
 todo lists
 zone list`,
 		"object": `app get
+app request
 action docs
 auth context use
 auth login
