@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -25,7 +23,7 @@ func runEnergyPrefsSet(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
 	if energyPrefsSetInput.Data == "" && energyPrefsSetInput.File == "" {
-		return fmt.Errorf("energy preferences data is required (use --data or --file)")
+		return inputErrorf("energy preferences data is required (use --data or --file)")
 	}
 
 	params, err := energyPrefsSetInput.Parse()

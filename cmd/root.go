@@ -56,6 +56,15 @@ Start with 'hab guide' for workflow-level guidance optimized for LLM and agent u
 		viper.Set("json", json)
 		noteOutputMode(mode)
 		noteDefaultEnvelope(defaultOperationForCommand(cmd), defaultResourceTypeForCommand(cmd))
+		// Cobra checks these only after this hook; check them first so their
+		// errors count as input errors, like the other flag checks.
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return err
+		}
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return err
+		}
+		commandStarted = true
 
 		// Set log level based on verbose flag
 		if viper.GetBool("verbose") {
@@ -120,9 +129,29 @@ func executableName(arg0 string) string {
 	return arg0
 }
 
+// commandStarted is set once cobra has accepted the flags and arguments and
+// begun running the command.
+var commandStarted bool
+
+// runRoot runs the root command. An error from before the command started
+// is an unknown flag, a bad flag value, or a missing argument or required flag.
+func runRoot() error {
+	cmd, err := rootCmd.ExecuteC()
+	if err != nil && !commandStarted {
+		// The output mode is applied only once a command starts, so apply it
+		// here too: agents get these errors as JSON by default.
+		if text, json, _, modeErr := determineOutputMode(cmd); modeErr == nil {
+			viper.Set("text", text)
+			viper.Set("json", json)
+		}
+		return inputErrorf("%s", err)
+	}
+	return err
+}
+
 // Execute runs the root command
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	if err := runRoot(); err != nil {
 		code, msg, details := classifyError(err)
 		if viper.GetBool("json") {
 			fmt.Println(output.FormatError(code, msg, details))
@@ -186,13 +215,14 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 		return apiErr.Code, apiErr.Message, details
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
-		return client.ErrCodeTimeout, "Operation timed out.", map[string]any{
-			"category":           "timeout",
-			"retryable":          true,
-			"likely_cause":       "The Home Assistant API did not respond within the configured timeout.",
-			"suggested_fix":      "Retry the command after Home Assistant is responsive.",
-			"suggested_commands": []string{"hab system health --json"},
+	// Match the error type, not the word: "--timeout must be positive" is not a timeout.
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return client.ErrCodeTimeout, "Operation timed out: " + err.Error(), map[string]any{
+			"category":      "timeout",
+			"retryable":     true,
+			"likely_cause":  "The operation did not finish within its time limit.",
+			"suggested_fix": "Retry, or raise --timeout where the command has one. If Home Assistant is slow to answer, check 'hab system health --json'.",
 		}
 	}
 
@@ -223,7 +253,7 @@ func classifyError(err error) (code string, msg string, details map[string]any) 
 	}
 
 	lower := strings.ToLower(err.Error())
-	if strings.Contains(lower, "invalid") || strings.Contains(lower, "parse") || strings.Contains(lower, "yaml") || strings.Contains(lower, "json") || strings.Contains(lower, "conflicting") {
+	if strings.HasPrefix(lower, "--") || strings.Contains(lower, "invalid") || strings.Contains(lower, "parse") || strings.Contains(lower, "yaml") || strings.Contains(lower, "json") || strings.Contains(lower, "conflicting") {
 		return client.ErrCodeInputError, err.Error(), map[string]any{
 			"category":      "input",
 			"retryable":     false,

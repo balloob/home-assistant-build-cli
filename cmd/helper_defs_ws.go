@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 )
 
@@ -227,7 +225,7 @@ func registerInputDatetime() {
 		},
 		RunCreate: helperWSCreate("input_datetime", "input datetime", func(cmd *cobra.Command, name string) (map[string]interface{}, error) {
 			if !hasDate && !hasTime {
-				return nil, fmt.Errorf("at least one of --has-date or --has-time must be specified")
+				return nil, inputErrorf("at least one of --has-date or --has-time must be specified")
 			}
 			params := map[string]interface{}{
 				"name":     name,

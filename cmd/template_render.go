@@ -59,7 +59,7 @@ func runTemplateRender(cmd *cobra.Command, args []string) error {
 	}
 
 	if tmpl == "" {
-		return fmt.Errorf("template is empty — provide a template argument, --file, or pipe via stdin")
+		return inputErrorf("template is empty — provide a template argument, --file, or pipe via stdin")
 	}
 
 	restClient, err := getRESTClient()

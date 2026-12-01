@@ -51,7 +51,7 @@ func runDashboardCreate(cmd *cobra.Command, args []string) error {
 		urlPath = args[0]
 		noteResolution("dashboard_url_path", "positional")
 	} else {
-		return fmt.Errorf("url_path is required (provide as argument or via --url-path flag)")
+		return inputErrorf("url_path is required (provide as argument or via --url-path flag)")
 	}
 
 	textMode := getTextMode()

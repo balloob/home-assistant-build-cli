@@ -1,8 +1,7 @@
 package cmd
 
 import (
-	"fmt"
-
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -43,7 +42,7 @@ func runNetworkConfigure(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
 	if len(networkConfigureAdapters) == 0 {
-		return fmt.Errorf("at least one adapter is required (--adapters)")
+		return inputErrorf("at least one adapter is required (--adapters)")
 	}
 
 	if planRequested(networkConfigurePlan, networkConfigureDryRun) {
@@ -73,7 +72,8 @@ func runNetworkConfigure(cmd *cobra.Command, args []string) error {
 	}
 
 	if !networkConfigureApply {
-		return fmt.Errorf("refusing to configure network without --apply")
+		// A safety gate, not a mistake: don't suggest simply adding the flag.
+		return client.NewError("PRECONDITION_REQUIRED", "refusing to configure network without --apply")
 	}
 
 	if err := confirmAction(networkConfigureForce, "Apply network configuration changes now?", "configure network"); err != nil {

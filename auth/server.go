@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/home-assistant/hab/client"
 )
 
 // CallbackResult contains the OAuth callback parameters
@@ -106,7 +108,14 @@ func (s *OAuthCallbackServer) WaitForCallback(timeout time.Duration) (*CallbackR
 		defer s.mu.Unlock()
 		return s.result, nil
 	case <-time.After(timeout):
-		return nil, fmt.Errorf("OAuth callback not received within timeout")
+		return nil, &client.APIError{
+			Code:              client.ErrCodeTimeout,
+			Message:           fmt.Sprintf("OAuth callback not received within %s", timeout),
+			Category:          "timeout",
+			Retryable:         true,
+			SuggestedFix:      "Run 'hab auth login' again and finish signing in within that time, or log in with a long-lived access token: 'hab auth login --token --access-token <token>'.",
+			SuggestedCommands: []string{"hab auth login"},
+		}
 	}
 }
 

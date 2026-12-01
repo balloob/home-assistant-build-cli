@@ -38,7 +38,7 @@ func runESPHomeConfigPatch(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if esphomeConfigPatchInput.Data == "" && esphomeConfigPatchInput.File == "" && len(esphomeConfigPatchSet) == 0 {
-		return fmt.Errorf("provide patch data via --data/--file or at least one --set")
+		return inputErrorf("provide patch data via --data/--file or at least one --set")
 	}
 	textMode := getTextMode()
 
