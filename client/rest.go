@@ -167,6 +167,7 @@ func (c *RestClient) handleError(resp *resty.Response) error {
 	// falling back to the raw response body.
 	var errResp struct {
 		Message string `json:"message"`
+		Errors  []any  `json:"errors"`
 	}
 	var body string
 	if err := json.Unmarshal(resp.Body(), &errResp); err == nil && errResp.Message != "" {
@@ -178,6 +179,11 @@ func (c *RestClient) handleError(resp *resty.Response) error {
 	baseDetails := map[string]any{
 		"status_code": statusCode,
 		"transport":   "rest",
+	}
+	// The message names only the first validation error. The list has all
+	// of them, each with its path in the posted config.
+	if len(errResp.Errors) > 0 {
+		baseDetails["errors"] = errResp.Errors
 	}
 
 	switch statusCode {
