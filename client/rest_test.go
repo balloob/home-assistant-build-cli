@@ -106,3 +106,25 @@ func TestCallServiceWithResponseUsesQueryParam(t *testing.T) {
 		t.Errorf("body type = %v, want daily", gotBody["type"])
 	}
 }
+
+func TestHandleErrorKeepsValidationErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"Message malformed: first","errors":[{"message":"first","path":["actions",0]},{"message":"second","path":["triggers",1]}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := NewRestClient(srv.URL, "tok").Post("config/automation/config/x", map[string]any{})
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("err = %T %v, want *APIError", err, err)
+	}
+	if apiErr.Message != "Bad request: Message malformed: first" {
+		t.Errorf("message = %q", apiErr.Message)
+	}
+	errs, ok := apiErr.Details["errors"].([]any)
+	if !ok || len(errs) != 2 {
+		t.Fatalf("details errors = %#v, want 2 errors", apiErr.Details["errors"])
+	}
+}
