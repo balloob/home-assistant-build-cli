@@ -822,6 +822,12 @@ Automatic update checks run only for interactive sessions, are cached, and can b
 
 Requires the ESPHome Device Builder, the web UI of the ESPHome app. Its URL is auto-discovered through Home Assistant ingress when possible; set `HAB_ESPHOME_URL` to override.
 
+Discovery uses the first running ESPHome app, in this order: stable (`5c53de3b_esphome`), beta (`5c53de3b_esphome-beta`), dev (`5c53de3b_esphome-dev`), community (`a0d7b954_esphome`). To target one, pass `--esphome-app <slug>` or set `HAB_ESPHOME_APP`:
+
+```bash
+hab esphome build living-room.yaml --esphome-app 5c53de3b_esphome-dev
+```
+
 Serial recovery commands use `esptool`; install it, set `HAB_ESPTOOL_BIN`, or use `uvx esptool`.
 
 ### Create, import, and catalog
@@ -1174,6 +1180,7 @@ Use `--config <dir>` to point `hab` at a different config directory.
 - `HAB_CONTEXT`: context to use for this command (overrides the current context; `--context` overrides it)
 - `HAB_SKIP_UPDATE_CHECK`: disable automatic update checks
 - `HAB_ESPHOME_URL`: ESPHome Device Builder URL
+- `HAB_ESPHOME_APP`: ESPHome app slug to discover through ingress, e.g. `5c53de3b_esphome-dev` (same as `--esphome-app`)
 - `HAB_ESPHOME_TOKEN`: Bearer token for ESPHome
 - `HAB_ESPHOME_SESSION`: ingress session token for ESPHome access through Home Assistant
 - `HAB_ESPTOOL_BIN`: path to the `esptool` binary used by ESPHome serial commands

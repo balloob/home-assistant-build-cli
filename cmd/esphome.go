@@ -12,6 +12,7 @@ import (
 )
 
 var esphomeDevice string
+var esphomeApp string
 
 var esphomeCmd = &cobra.Command{
 	Use:   "esphome",
@@ -25,6 +26,7 @@ For workflow guidance, run 'hab guide esphome'.`,
 func init() {
 	rootCmd.AddCommand(esphomeCmd)
 	esphomeCmd.PersistentFlags().StringVar(&esphomeDevice, "device", "", "ESPHome configuration filename to use (falls back to saved context)")
+	esphomeCmd.PersistentFlags().StringVar(&esphomeApp, "esphome-app", "", "ESPHome app slug to discover, e.g. 5c53de3b_esphome-dev (env: HAB_ESPHOME_APP; default: the first running ESPHome app)")
 }
 
 // getESPHomeClient is the shared helper used by all esphome subcommands.
@@ -48,6 +50,13 @@ func getESPHomeClient() (client.ESPHomeAPI, error) {
 
 	esphomeURL := os.Getenv("HAB_ESPHOME_URL")
 	esphomeSession := os.Getenv("HAB_ESPHOME_SESSION")
+	app := esphomeApp
+	if app == "" {
+		app = os.Getenv("HAB_ESPHOME_APP")
+	}
+	if app != "" && esphomeURL != "" {
+		return nil, fmt.Errorf("conflicting ESPHome settings: ESPHome app %q is selected, but HAB_ESPHOME_URL is set; unset HAB_ESPHOME_URL to discover the app", app)
+	}
 
 	// Allow overriding the Bearer token for ESPHome specifically.
 	// This is needed when calling through HA Core's ingress proxy from
@@ -70,7 +79,7 @@ func getESPHomeClient() (client.ESPHomeAPI, error) {
 	}
 	noteTransport("esphome")
 
-	return client.GetESPHomeClient(esphomeURL, esphomeSession, creds.URL, token)
+	return client.GetESPHomeClient(esphomeURL, esphomeSession, app, creds.URL, token)
 }
 
 // decodeESPHomeAnsi converts literal ESPHome escape sequences (e.g. the

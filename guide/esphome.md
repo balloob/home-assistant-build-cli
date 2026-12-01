@@ -10,6 +10,7 @@ Use this topic for ESPHome configuration, validation, builds, and uploads.
 ## Prerequisites
 
 - A reachable ESPHome Device Builder (the ESPHome app's web UI) and valid auth context.
+- Discovery uses the first running ESPHome app (stable, beta, dev, then community). Pass `--esphome-app <slug>` (or `HAB_ESPHOME_APP`), e.g. `5c53de3b_esphome-dev`, to target a specific one.
 - A selected configuration (argument, `--device`, or saved context).
 
 ## Discovery Sequence
