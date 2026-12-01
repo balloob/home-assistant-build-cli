@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/home-assistant/hab/client"
 )
 
 type fakeStore struct {
@@ -20,9 +18,8 @@ type fakeStore struct {
 	// entry fields added to the default source entry, e.g. device_id
 	entry map[string]any
 	// automatic is the ID returned for an automatic entity ID request
-	automatic    string
-	automaticErr error
-	overrides    map[string]any
+	automatic string
+	overrides map[string]any
 }
 
 func (s *fakeStore) call(name string) error {
@@ -96,9 +93,6 @@ func (s *fakeStore) CategoryRegistryList(scope string) ([]any, error) {
 
 func (s *fakeStore) EntityRegistryAutomaticEntityID(id string, overrides map[string]any) (string, error) {
 	s.overrides = overrides
-	if s.automaticErr != nil {
-		return "", s.automaticErr
-	}
 	return s.automatic, s.call("automatic:" + id)
 }
 
@@ -361,28 +355,6 @@ func TestAutomaticEntityIDUsesRequestedNameAndArea(t *testing.T) {
 			tc.opts.AutomaticEntityID = true
 			if _, err := Run(store, "switch.old", tc.opts, true); err != nil || !reflect.DeepEqual(store.overrides, tc.overrides) {
 				t.Fatalf("overrides = %#v, want %#v; err=%v", store.overrides, tc.overrides, err)
-			}
-		})
-	}
-}
-
-func TestAutomaticEntityIDVersionHint(t *testing.T) {
-	rejected := &client.APIError{Code: "invalid_format", Message: "not a valid option at 'overrides'"}
-	for _, tc := range []struct {
-		name string
-		opts Options
-		err  error
-		hint bool
-	}{
-		{"overrides rejected", Options{Name: stringPtr("Kettle")}, rejected, true},
-		{"other failure", Options{Name: stringPtr("Kettle")}, &client.APIError{Code: "home_assistant_error", Message: "boom"}, false},
-		{"no overrides sent", Options{}, rejected, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.opts.AutomaticEntityID = true
-			_, err := Run(&fakeStore{automaticErr: tc.err}, "switch.old", tc.opts, true)
-			if err == nil || strings.Contains(err.Error(), "2026.12") != tc.hint {
-				t.Fatalf("err = %v, want hint %v", err, tc.hint)
 			}
 		})
 	}

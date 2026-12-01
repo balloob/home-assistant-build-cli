@@ -120,6 +120,30 @@ test_entity_main_entity() {
     else
         fail "entity update main entity off: $output"
     fi
+
+    # A disabled entity has no state, so hab names it from the registry. The
+    # names must match what Home Assistant showed above while it was enabled.
+    log_test "entity list names disabled entities like Home Assistant"
+    local own_name main_name attempt
+    run_hab entity update "$entity_id" --disabled > /dev/null
+    for attempt in {1..20}; do
+        run_hab entity get "$entity_id" | jq -e '.data.state == null' > /dev/null 2>&1 && break
+        sleep 0.25
+    done
+    own_name=$(run_hab entity list --domain sensor --include-disabled | jq -r --arg id "$entity_id" '.data[] | select(.entity_id == $id and .state == null) | .name')
+    run_hab entity update "$entity_id" --main-entity > /dev/null
+    main_name=$(run_hab entity list --domain sensor --include-disabled | jq -r --arg id "$entity_id" '.data[] | select(.entity_id == $id and .state == null) | .name')
+    run_hab entity update "$entity_id" --main-entity=false --disabled=false > /dev/null
+    if [ "$own_name" = "Sun Next dawn" ] && [ "$main_name" = "Sun" ]; then
+        pass "entity list names disabled entities like Home Assistant"
+    else
+        fail "entity list disabled entity names: '$own_name' and '$main_name'"
+    fi
+    # Home Assistant reloads the integration after a delay to re-enable it.
+    for attempt in {1..60}; do
+        run_hab entity get "$entity_id" | jq -e '.data.state != null' > /dev/null 2>&1 && break
+        sleep 1
+    done
     [ -z "$area_id" ] || run_hab area delete "$area_id" --force > /dev/null
 }
 

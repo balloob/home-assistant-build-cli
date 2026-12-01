@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -143,6 +144,11 @@ func (c *WebSocketClient) EntityRegistryAutomaticEntityID(entityID string, overr
 		params["overrides"] = map[string]interface{}{entityID: overrides}
 	}
 	result, err := c.sendMapCommand("config/entity_registry/get_automatic_entity_ids", params)
+	var apiErr *APIError
+	if len(overrides) > 0 && errors.As(err, &apiErr) && apiErr.Code == "invalid_format" {
+		// Home Assistant added overrides in 2026.12; 2026.11 rejects the key.
+		return "", fmt.Errorf("%w (Home Assistant before 2026.12 can't use an unsaved name or area: save those first, then request the automatic entity ID alone)", err)
+	}
 	if err != nil {
 		return "", err
 	}

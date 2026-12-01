@@ -236,8 +236,9 @@ func filterAndBuildEntities(
 
 // appendStatelessEntities appends a state-shaped entry (state nil) for each
 // registry entry that has no state, such as disabled entities, so they go
-// through the same filters as live entities.
-func appendStatelessEntities(states []interface{}, registry []interface{}) []interface{} {
+// through the same filters as live entities. deviceNames maps device IDs to
+// display names for the friendly name.
+func appendStatelessEntities(states []interface{}, registry []interface{}, deviceNames map[string]string) []interface{} {
 	seen := make(map[string]bool, len(states))
 	for _, s := range states {
 		if state, ok := s.(map[string]interface{}); ok {
@@ -255,9 +256,16 @@ func appendStatelessEntities(states []interface{}, registry []interface{}) []int
 		if entityID == "" || seen[entityID] {
 			continue
 		}
-		name, _ := entry["name"].(string)
-		if name == "" {
+		// Like Home Assistant: the device name, then the entity's own name. An
+		// empty name ("") makes it the device's main entity, named after the device.
+		name, ok := entry["name"].(string)
+		if !ok {
 			name, _ = entry["original_name"].(string)
+		}
+		deviceID, _ := entry["device_id"].(string)
+		// Before 2026.11, has_entity_name false meant the name already included the device.
+		if device := deviceNames[deviceID]; device != "" && entry["has_entity_name"] != false {
+			name = strings.TrimSuffix(device+" "+name, " ")
 		}
 		states = append(states, map[string]interface{}{
 			"entity_id":  entityID,

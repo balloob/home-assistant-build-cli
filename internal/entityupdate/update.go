@@ -2,14 +2,11 @@
 package entityupdate
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/home-assistant/hab/client"
 )
 
 // Store is the registry, state, and relationship API needed for an update.
@@ -136,11 +133,6 @@ func Run(store Store, oldID string, opts Options, plan bool) (Result, error) {
 		}
 		newID, err := store.EntityRegistryAutomaticEntityID(oldID, overrides)
 		if err != nil {
-			// Home Assistant 2026.11 rejects the overrides key with invalid_format.
-			var apiErr *client.APIError
-			if len(overrides) > 0 && errors.As(err, &apiErr) && apiErr.Code == "invalid_format" {
-				err = fmt.Errorf("%w (Home Assistant before 2026.12 can't use an unsaved name or area: save those first, then request the automatic entity ID alone)", err)
-			}
 			return result, fmt.Errorf("get automatic entity ID: %w", err)
 		}
 		result.NewEntityID = newID
