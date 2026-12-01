@@ -51,7 +51,7 @@ func init() {
 func runEntityList(cmd *cobra.Command, args []string) error {
 	textMode := getTextMode()
 
-	ws, err := getWSClient()
+	ws, err := getWSClientContext(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func runEntityList(cmd *cobra.Command, args []string) error {
 	}
 
 	if entityListIncludeDisabled {
-		states = appendStatelessEntities(states, registry, deviceMap)
+		states = appendStatelessEntities(states, registry, deviceMap, ws.CoreVersion)
 	}
 
 	// Filter and build entity list
