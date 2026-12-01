@@ -14,9 +14,11 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// MaxAppResponseBytes caps how much of an app's HTTP body or WebSocket
-// message hab reads, so a video or log stream cannot exhaust memory.
+// MaxAppResponseBytes limits HTTP bodies and the combined WebSocket payload.
 const MaxAppResponseBytes = 10 << 20
+
+// Even empty messages take up space in the collected result.
+const maxAppWSMessages = 4096
 
 // AppIngress is the ingress address of a running app and a session that
 // authenticates requests through it. Never print the session.
@@ -184,6 +186,17 @@ func (a *AppIngress) requestError(err error) *APIError {
 	return &APIError{Code: ErrCodeConnectionError, Message: "connection to the app failed"}
 }
 
+// A lost connection after a send leaves the app's state unknown.
+func (a *AppIngress) interruptedSend(err error, message string) *APIError {
+	return &APIError{
+		Code:         a.requestError(err).Code,
+		Message:      message,
+		Category:     "unknown_outcome",
+		Details:      map[string]any{"retryable": false},
+		SuggestedFix: "Read the affected resource before retrying.",
+	}
+}
+
 // WebSocket connects to a WebSocket of the app, sends each message as a text
 // frame, then collects what the app sends until it has count messages (0 for
 // no limit), listen elapses, or the app closes the connection.
@@ -215,17 +228,14 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 
 	for i, message := range send {
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
-			return nil, &APIError{
-				Code:         a.requestError(err).Code,
-				Message:      fmt.Sprintf("Could not finish sending message %d of %d. Check the app's state before retrying.", i+1, len(send)),
-				Category:     "unknown_outcome",
-				Details:      map[string]any{"retryable": false, "cause": err.Error()},
-				SuggestedFix: "Read the affected resource before retrying.",
-			}
+			failure := a.interruptedSend(err, fmt.Sprintf("Could not finish sending message %d of %d. Check the app's state before retrying.", i+1, len(send)))
+			failure.Details["cause"] = err.Error()
+			return nil, failure
 		}
 	}
 
 	result := &AppWSResult{StoppedBy: "count"}
+	remaining := MaxAppResponseBytes
 	_ = conn.SetReadDeadline(time.Now().Add(listen))
 	for count == 0 || len(result.Messages) < count {
 		kind, data, err := conn.ReadMessage()
@@ -237,13 +247,21 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 				result.StoppedBy = "listen_timeout"
 			case errors.Is(err, websocket.ErrReadLimit):
 				result.StoppedBy = "too_large"
-			case errors.As(err, &closeErr):
+			case errors.As(err, &closeErr) && (closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseNoStatusReceived):
 				result.StoppedBy, result.CloseCode, result.CloseReason = "closed", closeErr.Code, closeErr.Text
 			default:
-				result.StoppedBy, result.CloseReason = "closed", err.Error()
+				if len(send) > 0 {
+					return nil, a.interruptedSend(err, "The connection to the app ended after sending. Check the app's state before retrying.")
+				}
+				return nil, a.requestError(err)
 			}
 			return result, nil
 		}
+		if len(data) > remaining || len(result.Messages) == maxAppWSMessages {
+			result.StoppedBy = "too_large"
+			return result, nil
+		}
+		remaining -= len(data)
 		result.Messages = append(result.Messages, AppWSMessage{Binary: kind == websocket.BinaryMessage, Data: data})
 	}
 	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))

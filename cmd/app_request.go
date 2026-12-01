@@ -50,8 +50,8 @@ DELETE asks for confirmation; pass --force to skip it.
 app sends until --count messages arrive, --listen elapses, or the app closes
 the connection.
 
-A body over 10 MiB is not shown, and a WebSocket message over 10 MiB ends the
-connection. Text output shortens nested JSON; use --json to read a body in full.`,
+HTTP output omits bodies over 10 MiB. WebSocket output retains up to 10 MiB
+of payload across at most 4096 messages. Text output shortens nested JSON; use --json to read a body in full.`,
 		Example: `  hab app request ccab4aaf_frigate /api/stats
   hab app request a0d7b954_adguard /control/status
   hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
@@ -74,7 +74,7 @@ connection. Text output shortens nested JSON; use --json to read a body in full.
 	cmd.Flags().StringArrayVarP(&f.headers, "header", "H", nil, "Request header as 'Name: value' (repeatable)")
 	cmd.Flags().BoolVar(&f.websocket, "websocket", false, "Open a WebSocket instead of sending an HTTP request")
 	cmd.Flags().StringArrayVar(&f.send, "send", nil, "WebSocket message to send once connected (repeatable, sent in order)")
-	cmd.Flags().IntVar(&f.count, "count", 0, "Stop listening after this many WebSocket messages (0: no limit)")
+	cmd.Flags().IntVar(&f.count, "count", 0, "Stop after this many WebSocket messages (0: use the listen and response limits)")
 	cmd.Flags().DurationVar(&f.listen, "listen", 5*time.Second, "How long to collect WebSocket messages")
 	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the app's HTTP answer, WebSocket handshake, or WebSocket writes")
 	cmd.Flags().BoolVarP(&f.force, "force", "f", false, "Skip the DELETE confirmation")

@@ -164,7 +164,7 @@ func TestAppIngressWebSocket(t *testing.T) {
 				_ = conn.WriteMessage(websocket.TextMessage, make([]byte, MaxAppResponseBytes+1))
 			}
 			if string(message) == "bye" {
-				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "bye"))
+				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "bye"))
 				return
 			}
 			_ = conn.WriteMessage(websocket.TextMessage, message)
@@ -184,7 +184,7 @@ func TestAppIngressWebSocket(t *testing.T) {
 		t.Fatalf("listen: %+v, %v", result, err)
 	}
 	result, err = ingress.WebSocket("/ws", nil, []string{"bye"}, 0, time.Minute)
-	if err != nil || result.StoppedBy != "closed" || result.CloseCode != websocket.ClosePolicyViolation || result.CloseReason != "bye" {
+	if err != nil || result.StoppedBy != "closed" || result.CloseCode != websocket.CloseNormalClosure || result.CloseReason != "bye" {
 		t.Fatalf("close: %+v, %v", result, err)
 	}
 	result, err = ingress.WebSocket("/ws", nil, []string{"big"}, 0, time.Minute)
@@ -221,5 +221,43 @@ func TestAppIngressTransportErrors(t *testing.T) {
 	_, err = ingress.Request(http.MethodGet, "private-route?apikey=private-query", nil, nil)
 	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeConnectionError || strings.Contains(err.Error(), "private-") {
 		t.Fatalf("HTTP transport error: %v", err)
+	}
+}
+
+func TestAppIngressWebSocketCollectionLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		size     int
+		retained int
+	}{
+		{"aggregate payload", MaxAppResponseBytes / 2, 2},
+		{"empty messages", 0, maxAppWSMessages},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				data := make([]byte, tc.size)
+				for i := 0; i <= tc.retained; i++ {
+					if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			ingress := AppIngress{URL: server.URL + "/", Timeout: time.Second}
+			result, err := ingress.WebSocket("/", nil, nil, 0, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.StoppedBy != "too_large" || len(result.Messages) != tc.retained {
+				t.Fatalf("stopped by %s after %d messages", result.StoppedBy, len(result.Messages))
+			}
+		})
 	}
 }
