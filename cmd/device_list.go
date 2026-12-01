@@ -44,9 +44,10 @@ func runDeviceList(cmd *cobra.Command, args []string) error {
 	var areaFloorMap map[string]string
 	if deviceListFloor != "" {
 		areas, err := ws.AreaRegistryList()
-		if err == nil {
-			areaFloorMap = buildAreaFloorMap(areas)
+		if err != nil {
+			return err
 		}
+		areaFloorMap = buildAreaFloorMap(areas)
 	}
 
 	devices, err := ws.DeviceRegistryList()
