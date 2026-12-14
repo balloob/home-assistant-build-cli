@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"time"
 
 	"github.com/home-assistant/hab/client"
@@ -19,13 +20,13 @@ var configReloadTimeout = 30 * time.Second
 
 type configPoster interface {
 	Post(endpoint string, body interface{}) (interface{}, error)
-	CallService(domain, service string, data map[string]interface{}) (interface{}, error)
 }
 
-// postConfig saves a config through the config API and returns when Home
-// Assistant has reloaded it. The API answers before the reload is done,
-// because it starts the reload as a background task.
+// postConfig saves once and waits for evidence of the editor's background reload.
 func postConfig(rest configPoster, prefix, id string, config interface{}) (interface{}, error) {
+	if prefix == scriptConfigPrefix {
+		return postScriptConfig(rest, id, config, verifyScriptActivation)
+	}
 	if _, ok := configReloadEvents[prefix]; !ok {
 		return postConfigAndWait(rest, nil, prefix, id, config)
 	}
@@ -40,20 +41,39 @@ func postConfig(rest configPoster, prefix, id string, config interface{}) (inter
 	return postConfigAndWait(rest, ws, prefix, id, config)
 }
 
-func postConfigAndWait(rest configPoster, subscriber client.EventSubscriber, prefix, id string, config interface{}) (interface{}, error) {
-	if prefix == "config/script/config/" {
-		result, err := rest.Post(prefix+id, config)
-		if err != nil {
-			return nil, err
-		}
-		// A script reload fires no event. The REST service call returns when
-		// the reload is done.
-		if _, err := rest.CallService("script", "reload", nil); err != nil {
-			return nil, err
-		}
-		return result, nil
+// Scripts have no reload event. Calling script.reload here would race the
+// editor's reload, so only read the loaded entity after a successful save.
+func postScriptConfig(rest configPoster, id string, config any, verify func(context.Context, string, any) bool) (any, error) {
+	result, err := rest.Post(scriptConfigPrefix+id, config)
+	if err != nil {
+		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !verify(ctx, "script."+id, config) {
+		const warning = "Script saved, activation unverified."
+		noteWarning(warning)
+		if getTextMode() {
+			log.Warn(warning)
+		}
+	}
+	return result, nil
+}
 
+func verifyScriptActivation(ctx context.Context, entityID string, config any) bool {
+	ws, err := getWSClientContext(ctx)
+	if err != nil || ws == nil {
+		return false
+	}
+	defer func() {
+		if err := ws.Close(); err != nil {
+			noteWarning("Script connection close failed.")
+		}
+	}()
+	return client.WaitForScriptConfig(ctx, ws, entityID, config)
+}
+
+func postConfigAndWait(rest configPoster, subscriber client.EventSubscriber, prefix, id string, config interface{}) (interface{}, error) {
 	eventType, ok := configReloadEvents[prefix]
 	if !ok || subscriber == nil {
 		return rest.Post(prefix+id, config)
