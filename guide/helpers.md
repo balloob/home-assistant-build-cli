@@ -23,6 +23,7 @@ hab helper statistics create --help
 ## Mutation Pattern
 
 - Create helpers with explicit names and configuration flags.
+- For template lights, `--temperature` must render kelvin on current Home Assistant or mireds on older versions that only support `temperature`. HAB selects the form field without converting the template.
 - Verify generated entity IDs before using them in scripts or automations.
 
 ## Common Helper Workflows

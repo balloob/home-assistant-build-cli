@@ -54,8 +54,8 @@ run_script_tests() {
     SCRIPT_ID="test_script_$(date +%s)"
     SCRIPT_CONFIG='{"alias":"Test Script","sequence":[]}'
     OUTPUT=$(run_hab script create "$SCRIPT_ID" -d "$SCRIPT_CONFIG")
-    if echo "$OUTPUT" | jq -e '.success == true' > /dev/null 2>&1; then
-        pass "script create (id: $SCRIPT_ID)"
+    if echo "$OUTPUT" | jq -e '.success == true and (.warnings | length == 0)' > /dev/null 2>&1; then
+        pass "script create and verify activation (id: $SCRIPT_ID)"
 
 		log_test "script get"
 		OUTPUT=$(run_hab script get "$SCRIPT_ID")
@@ -77,8 +77,8 @@ run_script_tests() {
         log_test "script update"
         SCRIPT_UPDATE_CONFIG='{"alias":"Test Script Updated","description":"Updated description","sequence":[]}'
         OUTPUT=$(run_hab script update "$SCRIPT_ID" -d "$SCRIPT_UPDATE_CONFIG")
-        if echo "$OUTPUT" | jq -e '.success == true' > /dev/null 2>&1; then
-            pass "script update"
+        if echo "$OUTPUT" | jq -e '.success == true and (.warnings | length == 0)' > /dev/null 2>&1; then
+            pass "script update and verify activation"
         else
             fail "script update: $OUTPUT"
         fi

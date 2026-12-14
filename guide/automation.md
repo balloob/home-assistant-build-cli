@@ -47,6 +47,11 @@ hab scene list --json
 hab scene activate scene.movie_mode
 ```
 
+After script or script-action edits, HAB checks the loaded script over WebSocket
+for up to five seconds. `Script saved, activation unverified.` means the save
+succeeded but HAB could not confirm the loaded configuration. Check `warnings`
+in JSON output before running the script. Do not repeat the save to verify it.
+
 ## Categories
 
 Category scope is required and must be one of: `automation`, `script`, `scene`, `helpers`.

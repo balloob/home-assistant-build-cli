@@ -304,6 +304,7 @@ var topicRegistry = []topicDef{
 			},
 			Pitfalls: []string{
 				"Calling actions with undocumented fields.",
+				"Assuming a script is active when the save reports activation unverified.",
 				"Confusing category scope with entity domain prefixes.",
 			},
 		},

@@ -218,7 +218,7 @@ run_template_tests() {
         --turn-on "script.turn_on" --turn-off "script.turn_off" \
         --brightness "{{ 128 }}" --set-brightness "script.turn_on" \
         --hs "{{ (30, 50) }}" --set-hs "script.turn_on" \
-        --temperature "{{ 300 }}" --set-temperature "script.turn_on"
+        --temperature "{{ 3000 }}" --set-temperature "script.turn_on"
     template_create_delete lock "Test Lock" --state "{{ 'locked' }}" \
         --lock "script.turn_on" --unlock "script.turn_off" --open "script.turn_on"
     template_create_delete vacuum "Test Vacuum" --state "{{ 'docked' }}" \

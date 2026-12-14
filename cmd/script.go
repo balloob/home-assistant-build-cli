@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	scriptConfigPrefix     = "config/script/config/"
 	scriptGroupCommands    = groupCommands
 	scriptGroupSubcommands = groupSubcommands
 )
@@ -36,7 +37,7 @@ func init() {
 	RegisterConfigResourceCRUD(ConfigResourceConfig{
 		ParentCmd:    scriptCmd,
 		ResourceName: "script",
-		APIPrefix:    "config/script/config/",
+		APIPrefix:    scriptConfigPrefix,
 		IDFlagName:   "script",
 		ResolveID:    resolveScriptConfigID,
 		GroupID:      scriptGroupCommands,
@@ -49,7 +50,7 @@ func init() {
 		ComponentPlural: "actions",
 		ConfigKeys:      []string{"sequence"},
 		DefaultKey:      "sequence",
-		APIBasePath:     "config/script/config/",
+		APIBasePath:     scriptConfigPrefix,
 		ResolveID:       resolveScriptConfigID,
 		ParentFlagName:  "script",
 		GroupID:         scriptGroupSubcommands,

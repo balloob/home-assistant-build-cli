@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -9,6 +12,7 @@ type fakeConfigPoster struct {
 	calls   []string
 	onPost  func()
 	results interface{}
+	err     error
 }
 
 func (f *fakeConfigPoster) Post(endpoint string, body interface{}) (interface{}, error) {
@@ -16,12 +20,7 @@ func (f *fakeConfigPoster) Post(endpoint string, body interface{}) (interface{},
 	if f.onPost != nil {
 		f.onPost()
 	}
-	return f.results, nil
-}
-
-func (f *fakeConfigPoster) CallService(domain, service string, data map[string]interface{}) (interface{}, error) {
-	f.calls = append(f.calls, "service "+domain+"."+service)
-	return nil, nil
+	return f.results, f.err
 }
 
 type fakeEventSubscriber struct {
@@ -74,14 +73,43 @@ func TestPostConfigReturnsAfterTimeout(t *testing.T) {
 	}
 }
 
-func TestPostConfigReloadsScripts(t *testing.T) {
-	rest := &fakeConfigPoster{}
-	if _, err := postConfigAndWait(rest, nil, "config/script/config/", "x", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	want := []string{"post config/script/config/x", "service script.reload"}
-	if len(rest.calls) != 2 || rest.calls[0] != want[0] || rest.calls[1] != want[1] {
-		t.Fatalf("calls = %v, want %v", rest.calls, want)
+func TestPostScriptConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		saveErr  error
+		verified bool
+		warnings []string
+	}{
+		{name: "loaded", verified: true},
+		{name: "unverified", warnings: []string{"Script saved, activation unverified."}},
+		{name: "rejected", saveErr: errors.New("invalid script")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetExecutionMetadata()
+			t.Cleanup(resetExecutionMetadata)
+			rest := &fakeConfigPoster{results: "ok", err: tc.saveErr}
+			verify := func(ctx context.Context, entityID string, config any) bool {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("verification needs a deadline")
+				}
+				rest.calls = append(rest.calls, "verify "+entityID)
+				return tc.verified
+			}
+			got, err := postScriptConfig(rest, "x", map[string]any{"sequence": []any{}}, verify)
+			if !errors.Is(err, tc.saveErr) || (err == nil && got != "ok") {
+				t.Fatalf("result = %v, error = %v", got, err)
+			}
+			want := []string{"post config/script/config/x"}
+			if tc.saveErr == nil {
+				want = append(want, "verify script.x")
+			}
+			if !slices.Equal(rest.calls, want) {
+				t.Fatalf("calls = %v, want %v", rest.calls, want)
+			}
+			if warnings := getExecutionEnvelopeContext().Warnings; !slices.Equal(warnings, tc.warnings) {
+				t.Fatalf("warnings = %v, want %v", warnings, tc.warnings)
+			}
+		})
 	}
 }
 
