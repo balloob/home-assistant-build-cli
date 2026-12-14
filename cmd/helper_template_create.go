@@ -95,7 +95,7 @@ func setupTemplateCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSliceVar(&o.Options, "options", nil, "Options (select, comma-separated)")
 	cmd.Flags().StringVar(&o.SelectOption, "select-option", "", "Select option action (select)")
 	cmd.Flags().StringVar(&o.Condition, "condition", "", "Condition template (weather)")
-	cmd.Flags().StringVar(&o.Temperature, "temperature", "", "Temperature template (weather), color temperature template (light)")
+	cmd.Flags().StringVar(&o.Temperature, "temperature", "", "Temperature template (weather), color temperature template (light: kelvin on current Core, mireds on older versions)")
 	cmd.Flags().StringVar(&o.Humidity, "humidity", "", "Humidity template (weather)")
 	cmd.Flags().StringVar(&o.Brightness, "brightness", "", "Brightness template (light)")
 	cmd.Flags().StringVar(&o.SetBrightness, "set-brightness", "", "Set brightness action (light)")
@@ -261,6 +261,10 @@ func runTemplateCreate(cmd *cobra.Command, args []string) error {
 
 	formData := map[string]interface{}{"name": name}
 	builder(formData)
+	if tplOpts.Type == "light" && tplOpts.Temperature != "" && offersKelvinTemperature(menuResult) {
+		delete(formData, "temperature")
+		formData["temperature_kelvin"] = tplOpts.Temperature
+	}
 
 	finalResult, err := rest.ConfigFlowStep(flowID, formData)
 	if err != nil {
@@ -275,6 +279,17 @@ func runTemplateCreate(cmd *cobra.Command, args []string) error {
 
 	output.PrintSuccess(result, textMode, fmt.Sprintf("Template %s '%s' created successfully.", tplOpts.Type, name))
 	return nil
+}
+
+// New template lights use kelvin; older Core forms only accept temperature.
+func offersKelvinTemperature(form map[string]any) bool {
+	fields, _ := form["data_schema"].([]any)
+	for _, field := range fields {
+		if item, ok := field.(map[string]any); ok && item["name"] == "temperature_kelvin" {
+			return true
+		}
+	}
+	return false
 }
 
 func buildOptionsTemplate(options []string) string {
