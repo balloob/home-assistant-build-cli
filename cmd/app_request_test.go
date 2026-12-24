@@ -181,7 +181,7 @@ func TestAppRequestWebSocketBinary(t *testing.T) {
 		}
 		defer conn.Close()
 		// Echo three messages with their type, then send terminal-like frames.
-		for range [3]int{} {
+		for range 3 {
 			kind, message, err := conn.ReadMessage()
 			if err != nil {
 				return

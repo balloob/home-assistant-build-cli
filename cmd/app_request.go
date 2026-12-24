@@ -69,22 +69,15 @@ connected, in the order given, then prints what the app sends until --count
 messages arrive, a message matches --until, --listen elapses, or the app closes
 the connection. Binary messages are shown only with --binary-as-text, which
 decodes them as UTF-8, replacing invalid bytes. --until matches each message on
-its own, so it misses text split across two messages.
+its own, so it misses text split across two messages. 'hab guide apps' shows
+how to run a command in the SSH app's terminal.
 
 HTTP output omits bodies over 10 MiB. WebSocket output retains up to 10 MiB
 of payload across at most 4096 messages. Text output shortens nested JSON; use --json to read a body in full.`,
 		Example: `  hab app request ccab4aaf_frigate /api/stats
   hab app request a0d7b954_adguard /control/status
   hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
-  hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2
-
-  # Run a command in a ttyd terminal. The terminal redraws old output and echoes
-  # what is typed, so --until waits for text that only this run prints.
-  # $RANDOM and $'...' are bash syntax.
-  m=$RANDOM
-  hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
-    --send '{"AuthToken":"","columns":160,"rows":40}' --send "0echo done-$m-\$((40+2))"$'\r' \
-    --binary-as-text --until "done-$m-42" --json`,
+  hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(2)(cmd, args); err != nil {
 				return err
