@@ -274,8 +274,9 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 	if err != nil || strings.Contains(out, "private-value") {
 		t.Fatalf("unsafe WebSocket plan: %s, %v", out, err)
 	}
-	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send-binary", "7b2261223a317d", "--plan")
-	if err != nil || strings.Contains(out, "7b22") || strings.Contains(out, `"a"`) || !strings.Contains(out, `"would_change": true`) {
+	// 31323334 is all digits, as hex and decoded, so it would show if read as JSON.
+	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send-binary", "7b2261223a317d", "--send-binary", "31323334", "--plan")
+	if err != nil || strings.Contains(out, "7b22") || strings.Contains(out, `"a"`) || strings.Contains(out, "1234") || !strings.Contains(out, `"would_change": true`) {
 		t.Fatalf("binary payload in plan: %s, %v", out, err)
 	}
 	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send-binary", "private-value")

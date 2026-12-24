@@ -711,12 +711,13 @@ hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","mess
 
 `hab app request` sends an HTTP request or opens a WebSocket to an app through Home Assistant ingress, for apps whose API is only reachable there. The ingress session stays internal and the Home Assistant token is not sent to the app. Use `--json` to read nested bodies in full.
 
-A WebSocket takes text (`--send`) and hex-encoded binary (`--send-binary`) messages. `--binary-as-text` shows binary answers, and `--until` stops at the first one that matches a regular expression. For example, to run a command in the Advanced SSH app's terminal (bash quoting):
+A WebSocket takes text (`--send`) and hex-encoded binary (`--send-binary`) messages. `--binary-as-text` shows binary answers, and `--until` stops at the first one that matches a regular expression. For example, to run a command in the Advanced SSH app's terminal (bash syntax; the marker changes on every run, because the terminal redraws old output on connect):
 
 ```bash
+m=$RANDOM
 hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
-  --send '{"AuthToken":"","columns":160,"rows":40}' --send $'0echo done-$((40+2))\r' \
-  --binary-as-text --until done-42 --json
+  --send '{"AuthToken":"","columns":160,"rows":40}' --send "0echo done-$m-\$((40+2))"$'\r' \
+  --binary-as-text --until "done-$m-42" --json
 ```
 
 All app changes support `--plan` and `--dry-run`. Stop, restart, and uninstall require confirmation; use `--force` in scripts. Uninstall preserves the app configuration directory unless you add `--remove-config`.

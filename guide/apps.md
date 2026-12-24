@@ -71,11 +71,16 @@ Binary messages are replaced with their size unless `--binary-as-text` decodes t
 The terminal of the Advanced SSH app is [ttyd](https://github.com/tsl0922/ttyd). It takes the `tty` subprotocol, one JSON message with the window size, then input prefixed with `0`. Its output messages start with `0` too:
 
 ```bash
+m=$RANDOM
 hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
-  --send '{"AuthToken":"","columns":160,"rows":40}' --send $'0echo done-$((40+2))\r' \
-  --binary-as-text --until done-42 --json
+  --send '{"AuthToken":"","columns":160,"rows":40}' --send "0echo done-$m-\$((40+2))"$'\r' \
+  --binary-as-text --until "done-$m-42" --json
 ```
 
-A terminal redraws old output on connect and echoes what you type, so wait for a marker that the typed command does not contain, as above. `--until` matches the raw bytes of each message on its own and misses text split across two messages; `--listen` still ends the wait. The `$'...'` quoting that sends the Enter key (`\r`) is bash syntax. The command runs in the app's real shell, which may be a session someone else is using.
+A terminal redraws old output on connect and echoes what you type, so `--until` needs a marker that is new on every run and is not in the typed command. With a fixed one, the second run stops at the first run's output while its own command is still running. The example puts `$RANDOM` in the marker and lets the app's shell compute the `42`.
+
+Keep `--json`. At a terminal, the default text output shows only the first 10 messages, which hides the `--until` match at the end, and prints terminal control bytes raw.
+
+`--until` matches the raw bytes of each message on its own and misses text split across two messages; `--listen` still ends the wait. `$RANDOM` and the `$'...'` quoting that sends the Enter key (`\r`) are bash syntax. The command runs in the app's real shell, which may be a session someone else is using.
 
 Use `hab guide management` for integration and repair flows, Assist, statistics, app administration, host and network settings, mounts, credentials, archive transfers, core settings, and media.

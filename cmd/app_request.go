@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/home-assistant/hab/client"
+	"github.com/home-assistant/hab/input"
 	"github.com/home-assistant/hab/internal/redact"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
@@ -24,27 +24,22 @@ import (
 type appRequestFlags struct {
 	method, data, until     string
 	headers                 []string
-	send                    []appSend
+	send                    []client.AppWSMessage // Data is still hex when Binary
 	websocket, binaryAsText bool
 	count                   int
 	listen, timeout         time.Duration
 	plan, dryRun, force     bool
 }
 
-type appSend struct {
-	value  string
-	binary bool // value is hex, sent as a binary message
-}
-
 // appSendValue backs --send and --send-binary with one list, so messages go out
 // in command-line order. String is empty so payloads are never echoed.
 type appSendValue struct {
-	sends  *[]appSend
+	sends  *[]client.AppWSMessage
 	binary bool
 }
 
 func (v appSendValue) Set(value string) error {
-	*v.sends = append(*v.sends, appSend{value, v.binary})
+	*v.sends = append(*v.sends, client.AppWSMessage{Binary: v.binary, Data: []byte(value)})
 	return nil
 }
 func (appSendValue) String() string { return "" }
@@ -83,11 +78,13 @@ of payload across at most 4096 messages. Text output shortens nested JSON; use -
   hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
   hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2
 
-  # Run a command in a ttyd terminal. The terminal echoes what is typed, so
-  # --until waits for text that only the output has. $'...' is bash syntax.
+  # Run a command in a ttyd terminal. The terminal redraws old output and echoes
+  # what is typed, so --until waits for text that only this run prints.
+  # $RANDOM and $'...' are bash syntax.
+  m=$RANDOM
   hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
-    --send '{"AuthToken":"","columns":160,"rows":40}' --send $'0echo done-$((40+2))\r' \
-    --binary-as-text --until done-42`,
+    --send '{"AuthToken":"","columns":160,"rows":40}' --send "0echo done-$m-\$((40+2))"$'\r' \
+    --binary-as-text --until "done-$m-42" --json`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(2)(cmd, args); err != nil {
 				return err
@@ -162,12 +159,11 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	if err != nil {
 		return err
 	}
-	sends := make([]client.AppWSMessage, len(f.send))
-	for i, send := range f.send {
-		sends[i] = client.AppWSMessage{Binary: send.binary, Data: []byte(send.value)}
-		if send.binary {
-			// The value is not echoed: it may carry credentials.
-			if sends[i].Data, err = hex.DecodeString(send.value); err != nil {
+	// Hex is decoded here, not in Set, whose error pflag prints with the value:
+	// it may carry credentials.
+	for i, message := range f.send {
+		if message.Binary {
+			if f.send[i].Data, err = hex.DecodeString(string(message.Data)); err != nil {
 				return client.NewError(client.ErrCodeInputError, "invalid --send-binary; give an even number of hex digits, such as 0d0a")
 			}
 		}
@@ -191,10 +187,10 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 		steps := []string{fmt.Sprintf("Open an ingress session for app %s.", slug)}
 		if f.websocket {
 			shown := make([]any, len(f.send))
-			for i, send := range f.send {
+			for i, message := range f.send {
 				shown[i] = redact.Hidden
-				if !send.binary {
-					shown[i] = planMessage(send.value)
+				if !message.Binary {
+					shown[i] = planMessage(string(message.Data))
 				}
 			}
 			inputs["send"] = shown
@@ -234,7 +230,7 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 
 	if f.websocket {
 		// The client marks a failure after sending as an unknown outcome itself.
-		result, err := ingress.WebSocket(path, header, sends, f.count, until, f.listen)
+		result, err := ingress.WebSocket(path, header, f.send, f.count, until, f.listen)
 		if err != nil {
 			return err
 		}
@@ -320,15 +316,10 @@ func decodeAppBody(data []byte, binary bool) any {
 	if !utf8.Valid(data) {
 		return fmt.Sprintf("[%d bytes of binary data not shown]", len(data))
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber() // keep large IDs exact
 	var value any
-	// Not decoder.More(), which is false before a stray "}" or "]" and would
-	// drop it.
-	if decoder.Decode(&value) == nil {
-		if _, err := decoder.Token(); err == io.EOF {
-			return value
-		}
+	// Keeps large IDs exact, and rejects trailing bytes such as the "}" in "0}".
+	if input.DecodeJSONExact(data, &value) == nil {
+		return value
 	}
 	return string(data)
 }
