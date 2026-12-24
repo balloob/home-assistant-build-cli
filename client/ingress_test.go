@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -156,7 +157,7 @@ func TestAppIngressWebSocket(t *testing.T) {
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("hello"))
 		_ = conn.WriteMessage(websocket.BinaryMessage, []byte{0xff})
 		for {
-			_, message, err := conn.ReadMessage()
+			kind, message, err := conn.ReadMessage()
 			if err != nil {
 				return
 			}
@@ -167,7 +168,7 @@ func TestAppIngressWebSocket(t *testing.T) {
 				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "bye"))
 				return
 			}
-			_ = conn.WriteMessage(websocket.TextMessage, message)
+			_ = conn.WriteMessage(kind, message)
 		}
 	}))
 	ingress, err := DiscoverAppIngress(server.URL, "ha-token", "demo")
@@ -175,23 +176,35 @@ func TestAppIngressWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := ingress.WebSocket("/ws", nil, []string{"one", "two"}, 3, time.Minute)
+	text := func(values ...string) (send []AppWSMessage) {
+		for _, value := range values {
+			send = append(send, AppWSMessage{Data: []byte(value)})
+		}
+		return send
+	}
+	result, err := ingress.WebSocket("/ws", nil, text("one", "two"), 3, nil, time.Minute)
 	if err != nil || result.StoppedBy != "count" || len(result.Messages) != 3 || !result.Messages[1].Binary || string(result.Messages[2].Data) != "one" {
 		t.Fatalf("count: %+v, %v", result, err)
 	}
-	result, err = ingress.WebSocket("/ws", nil, nil, 0, 200*time.Millisecond)
+	result, err = ingress.WebSocket("/ws", nil, nil, 0, nil, 200*time.Millisecond)
 	if err != nil || result.StoppedBy != "listen_timeout" || len(result.Messages) != 2 {
 		t.Fatalf("listen: %+v, %v", result, err)
 	}
-	result, err = ingress.WebSocket("/ws", nil, []string{"bye"}, 0, time.Minute)
+	// The echo keeps the frame type, and until stops at the first match.
+	send := []AppWSMessage{{Binary: true, Data: []byte("bin")}, {Data: []byte("done-42")}, {Data: []byte("after")}}
+	result, err = ingress.WebSocket("/ws", nil, send, 0, regexp.MustCompile(`done-\d+`), time.Minute)
+	if err != nil || result.StoppedBy != "until" || len(result.Messages) != 4 || !result.Messages[2].Binary || result.Messages[3].Binary || string(result.Messages[3].Data) != "done-42" {
+		t.Fatalf("until: %+v, %v", result, err)
+	}
+	result, err = ingress.WebSocket("/ws", nil, text("bye"), 0, nil, time.Minute)
 	if err != nil || result.StoppedBy != "closed" || result.CloseCode != websocket.CloseNormalClosure || result.CloseReason != "bye" {
 		t.Fatalf("close: %+v, %v", result, err)
 	}
-	result, err = ingress.WebSocket("/ws", nil, []string{"big"}, 0, time.Minute)
+	result, err = ingress.WebSocket("/ws", nil, text("big"), 0, nil, time.Minute)
 	if err != nil || result.StoppedBy != "too_large" {
 		t.Fatalf("oversized message: %+v, %v", result, err)
 	}
-	if _, err := ingress.WebSocket("/missing", nil, nil, 0, time.Second); err == nil || !strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "token-demo") {
+	if _, err := ingress.WebSocket("/missing", nil, nil, 0, nil, time.Second); err == nil || !strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "token-demo") {
 		t.Fatalf("refused upgrade: %v", err)
 	}
 }
@@ -212,7 +225,7 @@ func TestAppIngressTransportErrors(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeTimeout {
 		t.Fatalf("HTTP response body timeout: %v", err)
 	}
-	_, err = ingress.WebSocket("ws", nil, nil, 1, time.Second)
+	_, err = ingress.WebSocket("ws", nil, nil, 1, nil, time.Second)
 	if !errors.As(err, &apiErr) || apiErr.Code != ErrCodeTimeout {
 		t.Fatalf("WebSocket handshake timeout: %v", err)
 	}
@@ -251,7 +264,7 @@ func TestAppIngressWebSocketCollectionLimits(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ingress := AppIngress{URL: server.URL + "/", Timeout: time.Second}
-			result, err := ingress.WebSocket("/", nil, nil, 0, time.Minute)
+			result, err := ingress.WebSocket("/", nil, nil, 0, nil, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}

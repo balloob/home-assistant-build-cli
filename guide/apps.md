@@ -60,8 +60,22 @@ hab app request a0d7b954_adguard /control/protection --method POST --data '{"ena
 hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2 --json
 ```
 
-The path is relative to the app and may carry a query string. HTTP returns the status, headers, and body, with JSON bodies parsed. A status of 400 or more fails the command, and the error details hold the full response. Redirects are not followed. `--timeout` (default 30s) limits the wait for the HTTP answer, WebSocket handshake, or WebSocket writes. `--websocket` sends each `--send` message, then collects what the app sends until `--count` messages arrive, `--listen` (default 5s) elapses, or the app closes the connection. HTTP output omits bodies over 10 MiB. WebSocket output retains up to 10 MiB of payload across at most 4096 messages. If another message exceeds either limit, the result contains the previous messages and reports `stopped_by: too_large`.
+The path is relative to the app and may carry a query string. HTTP returns the status, headers, and body, with JSON bodies parsed. A status of 400 or more fails the command, and the error details hold the full response. Redirects are not followed. `--timeout` (default 30s) limits the wait for the HTTP answer, WebSocket handshake, or WebSocket writes. `--websocket` sends each `--send` (text) and `--send-binary` (hex, such as `0d0a`) message in the order given, then collects what the app sends until `--count` messages arrive, a message matches the `--until` regular expression, `--listen` (default 5s) elapses, or the app closes the connection. HTTP output omits bodies over 10 MiB. WebSocket output retains up to 10 MiB of payload across at most 4096 messages. If another message exceeds either limit, the result contains the previous messages and reports `stopped_by: too_large`.
 
-The app must be installed, running, and have ingress. The ingress session is never printed and the Home Assistant token is not sent to the app. Credential headers such as `Authorization` and `Set-Cookie` are hidden in output and plans, and so are credential query parameters such as `apikey` in plans. GET, HEAD, OPTIONS, and listen-only WebSockets only read; other methods and `--send` may change the app, and an interrupted change reports an unknown outcome instead of a retryable error. DELETE requires confirmation; `--force` skips it. Text output shortens nested JSON, so use `--json` to read a body in full.
+The app must be installed, running, and have ingress. The ingress session is never printed and the Home Assistant token is not sent to the app. Credential headers such as `Authorization` and `Set-Cookie` are hidden in output and plans, and so are credential query parameters such as `apikey` in plans. GET, HEAD, OPTIONS, and listen-only WebSockets only read; other methods, `--send` and `--send-binary` may change the app, and an interrupted change reports an unknown outcome instead of a retryable error. DELETE requires confirmation; `--force` skips it. Text output shortens nested JSON, so use `--json` to read a body in full.
+
+### Binary messages and terminals
+
+Binary messages are replaced with their size unless `--binary-as-text` decodes them as UTF-8, with `\uFFFD` in place of invalid bytes. An app may cut a message in the middle of a character. Objects and arrays in them are parsed as JSON; anything else stays text.
+
+The terminal of the Advanced SSH app is [ttyd](https://github.com/tsl0922/ttyd). It takes the `tty` subprotocol, one JSON message with the window size, then input prefixed with `0`. Its output messages start with `0` too:
+
+```bash
+hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
+  --send '{"AuthToken":"","columns":160,"rows":40}' --send $'0echo done-$((40+2))\r' \
+  --binary-as-text --until done-42 --json
+```
+
+A terminal redraws old output on connect and echoes what you type, so wait for a marker that the typed command does not contain, as above. `--until` matches the raw bytes of each message on its own and misses text split across two messages; `--listen` still ends the wait. The `$'...'` quoting that sends the Enter key (`\r`) is bash syntax. The command runs in the app's real shell, which may be a session someone else is using.
 
 Use `hab guide management` for integration and repair flows, Assist, statistics, app administration, host and network settings, mounts, credentials, archive transfers, core settings, and media.

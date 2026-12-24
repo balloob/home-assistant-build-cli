@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,56 @@ func TestAppRequestWebSocket(t *testing.T) {
 	}
 }
 
+func TestAppRequestWebSocketBinary(t *testing.T) {
+	appIngressTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// Echo three messages with their type, then send terminal-like frames.
+		for range [3]int{} {
+			kind, message, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = conn.WriteMessage(kind, message)
+		}
+		for _, frame := range []string{"0 ", "0}", "0\xe2", `{"a":1}`, "0done", "0after"} {
+			_ = conn.WriteMessage(websocket.BinaryMessage, []byte(frame))
+		}
+		_, _, _ = conn.ReadMessage()
+	})
+	run := func(args ...string) (string, []any) {
+		t.Helper()
+		out, err := executeAppTest(t, newAppRequestCommand(), append([]string{"demo", "/ws", "--websocket",
+			"--send", "first", "--send-binary", "7365636f6e64", "--send", "third"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			Data struct {
+				Messages  []any
+				StoppedBy string `json:"stopped_by"`
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope.Data.StoppedBy, envelope.Data.Messages
+	}
+
+	stoppedBy, messages := run("--binary-as-text", "--until", "done")
+	want := []any{"first", "second", "third", "0 ", "0}", "0\uFFFD", map[string]any{"a": float64(1)}, "0done"}
+	if stoppedBy != "until" || !reflect.DeepEqual(messages, want) {
+		t.Fatalf("stopped by %s with %#v", stoppedBy, messages)
+	}
+	_, messages = run("--count", "2")
+	if want := []any{"first", "[6 bytes of binary data not shown; use --binary-as-text]"}; !reflect.DeepEqual(messages, want) {
+		t.Fatalf("default output: %#v", messages)
+	}
+}
+
 func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 	_, connections := appTestServer(t, nil, nil)
 	for _, args := range [][]string{
@@ -187,6 +238,11 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 		{"demo", "/", "-X", "POST", "-H", "X-Bad: a\x01b"},
 		{"demo", "/", "--send", "x"},
 		{"demo", "/", "--listen", "1s"},
+		{"demo", "/", "--send-binary", "00"},
+		{"demo", "/", "--binary-as-text"},
+		{"demo", "/", "--until", "x"},
+		{"demo", "/", "--websocket", "--until", "("},
+		{"demo", "/", "--websocket", "--send-binary", "0"},
 		{"demo", "/", "--websocket", "-d", "{}"},
 		{"demo", "/", "--websocket", "--count", "-1"},
 		{"demo", "/", "--timeout", "0s"},
@@ -218,6 +274,14 @@ func TestAppRequestGuardrailsDoNotConnect(t *testing.T) {
 	if err != nil || strings.Contains(out, "private-value") {
 		t.Fatalf("unsafe WebSocket plan: %s, %v", out, err)
 	}
+	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send-binary", "7b2261223a317d", "--plan")
+	if err != nil || strings.Contains(out, "7b22") || strings.Contains(out, `"a"`) || !strings.Contains(out, `"would_change": true`) {
+		t.Fatalf("binary payload in plan: %s, %v", out, err)
+	}
+	_, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--send-binary", "private-value")
+	if code, message, _ := classifyError(err); code != "INPUT_ERROR" || strings.Contains(message, "private-value") {
+		t.Fatalf("invalid hex: %s, %s", code, message)
+	}
 	out, err = executeAppTest(t, newAppRequestCommand(), "demo", "/ws", "--websocket", "--plan")
 	if err != nil || !strings.Contains(out, `"would_change": false`) {
 		t.Fatalf("listen-only WebSocket plan: %s, %v", out, err)
@@ -237,8 +301,11 @@ func TestDecodeAppBody(t *testing.T) {
 		{`{"a":1}`, false, map[string]any{"a": json.Number("1")}},
 		{"OK", false, "OK"},
 		{`{"a":1} trailing`, false, `{"a":1} trailing`},
+		{"0}", false, "0}"},
+		{"{}]", false, "{}]"},
+		{"{\"a\":1}\n", false, map[string]any{"a": json.Number("1")}},
 		{"\xff\xfe", false, "[2 bytes of binary data not shown]"},
-		{"text", true, "[4 bytes of binary data not shown]"},
+		{"text", true, "[4 bytes of binary data not shown; use --binary-as-text]"},
 	} {
 		got := decodeAppBody([]byte(tc.data), tc.binary)
 		if gotJSON, _ := json.Marshal(got); string(gotJSON) != func() string { b, _ := json.Marshal(tc.want); return string(b) }() {

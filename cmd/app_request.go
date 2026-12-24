@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,13 +22,33 @@ import (
 )
 
 type appRequestFlags struct {
-	method, data        string
-	headers, send       []string
-	websocket           bool
-	count               int
-	listen, timeout     time.Duration
-	plan, dryRun, force bool
+	method, data, until     string
+	headers                 []string
+	send                    []appSend
+	websocket, binaryAsText bool
+	count                   int
+	listen, timeout         time.Duration
+	plan, dryRun, force     bool
 }
+
+type appSend struct {
+	value  string
+	binary bool // value is hex, sent as a binary message
+}
+
+// appSendValue backs --send and --send-binary with one list, so messages go out
+// in command-line order. String is empty so payloads are never echoed.
+type appSendValue struct {
+	sends  *[]appSend
+	binary bool
+}
+
+func (v appSendValue) Set(value string) error {
+	*v.sends = append(*v.sends, appSend{value, v.binary})
+	return nil
+}
+func (appSendValue) String() string { return "" }
+func (appSendValue) Type() string   { return "stringArray" }
 
 func newAppRequestCommand() *cobra.Command {
 	f := &appRequestFlags{}
@@ -46,16 +69,25 @@ change that times out may still complete in the app. A status of 400 or more fai
 valid JSON is sent as application/json unless --header sets Content-Type.
 DELETE asks for confirmation; pass --force to skip it.
 
---websocket sends each --send message once connected, then prints what the
-app sends until --count messages arrive, --listen elapses, or the app closes
-the connection.
+--websocket sends each --send (text) and --send-binary (hex) message once
+connected, in the order given, then prints what the app sends until --count
+messages arrive, a message matches --until, --listen elapses, or the app closes
+the connection. Binary messages are shown only with --binary-as-text, which
+decodes them as UTF-8, replacing invalid bytes. --until matches each message on
+its own, so it misses text split across two messages.
 
 HTTP output omits bodies over 10 MiB. WebSocket output retains up to 10 MiB
 of payload across at most 4096 messages. Text output shortens nested JSON; use --json to read a body in full.`,
 		Example: `  hab app request ccab4aaf_frigate /api/stats
   hab app request a0d7b954_adguard /control/status
   hab app request a0d7b954_adguard /control/protection --method POST --data '{"enabled":false}' --plan
-  hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2`,
+  hab app request 5c53de3b_esphome /ws --websocket --send '{"command":"ping","message_id":"1"}' --count 2
+
+  # Run a command in a ttyd terminal. The terminal echoes what is typed, so
+  # --until waits for text that only the output has. $'...' is bash syntax.
+  hab app request a0d7b954_ssh /ws --websocket -H 'Sec-WebSocket-Protocol: tty' \
+    --send '{"AuthToken":"","columns":160,"rows":40}' --send $'0echo done-$((40+2))\r' \
+    --binary-as-text --until done-42`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(2)(cmd, args); err != nil {
 				return err
@@ -73,7 +105,10 @@ of payload across at most 4096 messages. Text output shortens nested JSON; use -
 	cmd.Flags().StringVarP(&f.data, "data", "d", "", "Request body")
 	cmd.Flags().StringArrayVarP(&f.headers, "header", "H", nil, "Request header as 'Name: value' (repeatable)")
 	cmd.Flags().BoolVar(&f.websocket, "websocket", false, "Open a WebSocket instead of sending an HTTP request")
-	cmd.Flags().StringArrayVar(&f.send, "send", nil, "WebSocket message to send once connected (repeatable, sent in order)")
+	cmd.Flags().Var(appSendValue{sends: &f.send}, "send", "WebSocket text message to send once connected (repeatable, sent in order)")
+	cmd.Flags().Var(appSendValue{sends: &f.send, binary: true}, "send-binary", "WebSocket binary message to send, in hex (repeatable, in order with --send)")
+	cmd.Flags().BoolVar(&f.binaryAsText, "binary-as-text", false, "Show binary WebSocket messages as UTF-8 text")
+	cmd.Flags().StringVar(&f.until, "until", "", "Stop after the first WebSocket message that matches this regular expression")
 	cmd.Flags().IntVar(&f.count, "count", 0, "Stop after this many WebSocket messages (0: use the listen and response limits)")
 	cmd.Flags().DurationVar(&f.listen, "listen", 5*time.Second, "How long to collect WebSocket messages")
 	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the app's HTTP answer, WebSocket handshake, or WebSocket writes")
@@ -117,8 +152,8 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	if !slices.Contains([]string{"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}, method) {
 		return fmt.Errorf("unsupported --method %q; use GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE", f.method)
 	}
-	if !f.websocket && (cmd.Flags().Changed("send") || cmd.Flags().Changed("count") || cmd.Flags().Changed("listen")) {
-		return client.NewError(client.ErrCodeInputError, "--send, --count and --listen need --websocket")
+	if !f.websocket && slices.ContainsFunc([]string{"send", "send-binary", "binary-as-text", "until", "count", "listen"}, cmd.Flags().Changed) {
+		return client.NewError(client.ErrCodeInputError, "--send, --send-binary, --binary-as-text, --until, --count and --listen need --websocket")
 	}
 	if f.count < 0 || f.listen <= 0 || f.timeout <= 0 {
 		return client.NewError(client.ErrCodeInputError, "--count must not be negative, and --listen and --timeout must be positive")
@@ -126,6 +161,22 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 	header, err := parseAppRequestHeaders(f.headers)
 	if err != nil {
 		return err
+	}
+	sends := make([]client.AppWSMessage, len(f.send))
+	for i, send := range f.send {
+		sends[i] = client.AppWSMessage{Binary: send.binary, Data: []byte(send.value)}
+		if send.binary {
+			// The value is not echoed: it may carry credentials.
+			if sends[i].Data, err = hex.DecodeString(send.value); err != nil {
+				return client.NewError(client.ErrCodeInputError, "invalid --send-binary; give an even number of hex digits, such as 0d0a")
+			}
+		}
+	}
+	var until *regexp.Regexp
+	if cmd.Flags().Changed("until") {
+		if until, err = regexp.Compile(f.until); err != nil {
+			return client.NewError(client.ErrCodeInputError, "invalid --until: "+err.Error())
+		}
 	}
 	if f.data != "" && json.Valid([]byte(f.data)) && header.Get("Content-Type") == "" {
 		header.Set("Content-Type", "application/json")
@@ -139,11 +190,14 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 		inputs := map[string]any{"headers": appHeaderMap(header)}
 		steps := []string{fmt.Sprintf("Open an ingress session for app %s.", slug)}
 		if f.websocket {
-			sends := make([]any, len(f.send))
-			for i, message := range f.send {
-				sends[i] = planMessage(message)
+			shown := make([]any, len(f.send))
+			for i, send := range f.send {
+				shown[i] = redact.Hidden
+				if !send.binary {
+					shown[i] = planMessage(send.value)
+				}
 			}
-			inputs["send"] = sends
+			inputs["send"] = shown
 			steps = append(steps, fmt.Sprintf("Open a WebSocket to %s, send %d message(s), and collect messages for up to %s.", shownPath, len(f.send), f.listen))
 		} else {
 			inputs["method"] = method
@@ -180,13 +234,13 @@ func runAppRequest(cmd *cobra.Command, slug, path string, f *appRequestFlags) er
 
 	if f.websocket {
 		// The client marks a failure after sending as an unknown outcome itself.
-		result, err := ingress.WebSocket(path, header, f.send, f.count, f.listen)
+		result, err := ingress.WebSocket(path, header, sends, f.count, until, f.listen)
 		if err != nil {
 			return err
 		}
 		messages := make([]any, len(result.Messages))
 		for i, message := range result.Messages {
-			messages[i] = decodeAppBody(message.Data, message.Binary)
+			messages[i] = decodeAppMessage(message, f.binaryAsText)
 		}
 		data := map[string]any{"messages": messages, "stopped_by": result.StoppedBy}
 		if result.CloseCode != 0 {
@@ -239,20 +293,42 @@ func appHeaderMap(header http.Header) map[string]any {
 	return redact.Map(result)
 }
 
+// decodeAppMessage renders one WebSocket message.
+func decodeAppMessage(message client.AppWSMessage, binaryAsText bool) any {
+	if !message.Binary || !binaryAsText {
+		return decodeAppBody(message.Data, message.Binary)
+	}
+	text := bytes.ToValidUTF8(message.Data, []byte("\uFFFD"))
+	switch value := decodeAppBody(text, false).(type) {
+	case map[string]any, []any:
+		return value
+	}
+	// Terminal output is not a JSON scalar: ttyd echoes a space as "0 ", which
+	// would decode to the number 0.
+	return string(text)
+}
+
 // decodeAppBody parses JSON, keeps other text as a string, and replaces
-// binary data with a note.
+// binary data with a note. Only WebSocket messages are marked binary.
 func decodeAppBody(data []byte, binary bool) any {
 	if len(data) == 0 {
 		return nil
 	}
-	if binary || !utf8.Valid(data) {
+	if binary {
+		return fmt.Sprintf("[%d bytes of binary data not shown; use --binary-as-text]", len(data))
+	}
+	if !utf8.Valid(data) {
 		return fmt.Sprintf("[%d bytes of binary data not shown]", len(data))
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber() // keep large IDs exact
 	var value any
-	if decoder.Decode(&value) == nil && !decoder.More() {
-		return value
+	// Not decoder.More(), which is false before a stray "}" or "]" and would
+	// drop it.
+	if decoder.Decode(&value) == nil {
+		if _, err := decoder.Token(); err == io.EOF {
+			return value
+		}
 	}
 	return string(data)
 }
