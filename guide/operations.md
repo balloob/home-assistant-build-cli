@@ -38,6 +38,10 @@ hab thread list --json
 hab marketplace list --installed --json
 ```
 
+## Restarting
+
+`hab system restart --force --json` returns once Home Assistant is running again, waiting up to `--timeout` (default 5m), so no wait loop is needed after it. `--no-wait` returns as soon as the restart is requested. A TIMEOUT from this command means the restart was already requested: check `hab system health --json` and the logs, and do not restart again.
+
 ## Verification Commands
 
 ```bash

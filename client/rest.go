@@ -2,7 +2,10 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -111,27 +114,25 @@ func (c *RestClient) request(method, endpoint string, body interface{}) (interfa
 		"url":    c.BaseURL + url,
 	}).Debug("REST request")
 
-	var resp *resty.Response
-	var err error
-
-	switch method {
-	case "GET":
-		resp, err = req.Get(url)
-	case "POST":
-		resp, err = req.Post(url)
-	case "PUT":
-		resp, err = req.Put(url)
-	case "DELETE":
-		resp, err = req.Delete(url)
-	default:
-		return nil, fmt.Errorf("unsupported method: %s", method)
-	}
-
+	resp, err := c.execute(req, method, url)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 
 	return c.handleResponse(resp)
+}
+
+// execute sends req, retrying a GET while a proxy answers for a Home Assistant
+// that is down. Other methods may change something, so they are sent once.
+func (c *RestClient) execute(req *resty.Request, method, url string) (resp *resty.Response, err error) {
+	err = retryGateway(req.Context(), func() (int, error) {
+		resp, err = req.Execute(method, url)
+		if err != nil || method != http.MethodGet {
+			return 0, err
+		}
+		return resp.StatusCode(), nil
+	})
+	return resp, err
 }
 
 func (c *RestClient) handleResponse(resp *resty.Response) (interface{}, error) {
@@ -338,10 +339,29 @@ func (c *RestClient) CheckConfig() (map[string]interface{}, error) {
 	return c.postMap("config/core/check_config", nil)
 }
 
-// Restart restarts Home Assistant
+// Restart restarts Home Assistant. It stops the server that has to answer, so
+// a gateway error or a dropped connection means the restart has started. Only
+// call it on an instance known to be reachable.
 func (c *RestClient) Restart() error {
 	_, err := c.Post("services/homeassistant/restart", nil)
-	return err
+	if err != nil && !lostToRestart(err) {
+		return err
+	}
+	return nil
+}
+
+// lostToRestart reports whether the request was sent but its answer was lost.
+// A 500 is Home Assistant refusing to restart, and a dial error never sent it.
+func lostToRestart(err error) bool {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return isGatewayStatus(apiErr.StatusCode)
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return (opErr.Op == "read" || opErr.Op == "write") && !opErr.Timeout()
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // GetErrorLog returns the HA system error log.

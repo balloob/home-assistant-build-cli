@@ -14,7 +14,7 @@ func (c *RestClient) RequestContext(ctx context.Context, method, endpoint string
 	if body != nil {
 		req.SetBody(body)
 	}
-	response, err := req.Execute(method, "/api/"+endpoint)
+	response, err := c.execute(req, method, "/api/"+endpoint)
 	if err != nil {
 		return nil, err
 	}
