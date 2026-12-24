@@ -640,9 +640,8 @@ hab notification dismiss <notification_id>
 ### Raw WebSocket commands
 
 ```bash
-hab ws call get_config
-hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
 hab ws call zha/devices
+hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
 ```
 
 `ws call` sends one WebSocket command that has no dedicated `hab` command and prints its result: as `data` in JSON mode, and as indented JSON in text mode. Give the command's fields with `--data` or `--file` (`-` for stdin), without `type` and `id`.

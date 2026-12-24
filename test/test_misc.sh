@@ -920,6 +920,9 @@ run_ws_tests() {
     result=$(run_hab_text ws call get_config || true)
     if echo "$result" | jq -e '.components | length > 0' >/dev/null; then pass "ws call text output is the result as JSON"; else fail "ws call text: $result"; fi
 
+    result=$(run_hab ws call ping)
+    if echo "$result" | jq -e '.success and .data == null' >/dev/null; then pass "ws call ping"; else fail "ws call ping: $result"; fi
+
     result=$(run_hab ws call config/area_registry/create --data '{"name":"ws call test"}' --plan)
     if echo "$result" | jq -e '.success and .data.mode == "plan"' >/dev/null; then pass "ws call preview"; else fail "ws call preview: $result"; fi
     result=$(run_hab ws call config/area_registry/list)

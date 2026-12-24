@@ -38,13 +38,12 @@ printed; events are not collected.
 
 The command is sent once and never retried. If the connection drops, or
 --timeout elapses after it was sent, the outcome is unknown.`,
-		Example: `  hab ws call get_config
-  hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
-  hab ws call zha/devices`,
+		Example: `  hab ws call zha/devices
+  hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json`,
 		Args:        cobra.ExactArgs(1),
 		Annotations: map[string]string{"hab.local_preview": "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			spec := managementSpec{Transport: "ws", Endpoint: args[0], Input: true, Effect: "write"}
+			spec := managementSpec{Transport: "ws", Endpoint: args[0], Input: true, Effect: "destructive"}
 			commandType, data, err := prepareManagementRequest(spec, f, nil)
 			if err != nil {
 				return err
@@ -78,7 +77,7 @@ The command is sent once and never retried. If the connection drops, or
 	cmd.Flags().DurationVar(&f.timeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the command")
 	registerMutationPlanFlags(cmd, &f.plan, &f.dryRun)
 	mergeSchemaAnnotation(cmd, SchemaAnnotation{
-		SideEffect:    "write",
+		SideEffect:    "destructive",
 		OutputMode:    "json_envelope",
 		Capabilities:  []string{"auth", "ws"},
 		GuideTopic:    "management",
