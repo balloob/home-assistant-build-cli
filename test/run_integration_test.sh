@@ -33,7 +33,7 @@ get_test_function() {
         template)     echo "run_template_tests" ;;
         calendar)     echo "run_calendar_todo_tests run_calendar_create_delete_tests" ;;
         esphome)      echo "run_esphome_tests" ;;
-        misc)         echo "run_misc_tests run_category_tests run_template_render_tests" ;;
+        misc)         echo "run_misc_tests run_category_tests run_template_render_tests run_ws_tests" ;;
         notification) echo "run_notification_tests" ;;
         integration)  echo "run_integration_tests" ;;
         event)        echo "run_event_tests" ;;

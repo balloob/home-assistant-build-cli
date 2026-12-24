@@ -127,7 +127,7 @@ func prepareManagementRequest(s managementSpec, f *managementFlags, args []strin
 	if s.Transport == "ws" {
 		for _, key := range []string{"type", "id"} {
 			if _, ok := data[key]; ok {
-				return "", nil, fmt.Errorf("payload must not override WebSocket field %s", key)
+				return "", nil, inputErrorf("payload must not override WebSocket field %s", key)
 			}
 		}
 	}

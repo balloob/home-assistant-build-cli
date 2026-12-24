@@ -290,6 +290,7 @@ esphome validate`,
 		"hab user password":                   "null",
 		"hab user update":                     "object",
 		"hab user username":                   "null",
+		"hab ws call":                         "any",
 	}
 	for path, shape := range management {
 		result[path] = shape

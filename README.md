@@ -637,6 +637,18 @@ hab notification dismiss <notification_id>
 
 ## Operations And Maintenance
 
+### Raw WebSocket commands
+
+```bash
+hab ws call get_config
+hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
+hab ws call zha/devices
+```
+
+`ws call` sends one WebSocket command that has no dedicated `hab` command and prints its result: as `data` in JSON mode, and as indented JSON in text mode. Give the command's fields with `--data` or `--file` (`-` for stdin), without `type` and `id`.
+
+Prefer a dedicated command when one exists. A command can change state or delete data, and `ws call` does not ask for confirmation, because Home Assistant does not mark which commands write. `--plan` previews it with the payload hidden. Subscription commands print only their first result; events are not collected.
+
 ### Integrations
 
 ```bash
@@ -1159,6 +1171,7 @@ hab action call light.turn_on -d '{"entity_id":"light.kitchen","brightness":200}
 | `search` | Search for related items and relationships |
 | `update` | Update hab to the latest version |
 | `version` | Show version information |
+| `ws` | Send raw WebSocket commands |
 
 Run `hab <command> --help` for more information on a specific command group.
 
