@@ -1,15 +1,18 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -341,13 +344,38 @@ func (c *RestClient) CheckConfig() (map[string]interface{}, error) {
 
 // Restart restarts Home Assistant. It stops the server that has to answer, so
 // a gateway error or a dropped connection means the restart has started. Only
-// call it on an instance known to be reachable.
+// call it on an instance known to be reachable. A request that was sent but not
+// answered in time returns a RestartUnconfirmed error.
 func (c *RestClient) Restart() error {
-	_, err := c.Post("services/homeassistant/restart", nil)
-	if err != nil && !lostToRestart(err) {
-		return err
+	var sent atomic.Bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+	})
+	_, err := c.RequestContext(ctx, http.MethodPost, "services/homeassistant/restart", nil)
+	var netErr net.Error
+	switch {
+	// shortcut: a gateway error counts as a restart even if only the proxy failed,
+	// when the WebSocket then drops for its own reason, or always with --no-wait.
+	// Ask for more proof than a closed connection if that ever happens.
+	case err == nil || lostToRestart(err):
+		return nil
+	case sent.Load() && errors.As(err, &netErr) && netErr.Timeout():
+		return RestartUnconfirmed(ErrCodeTimeout, "The restart request was sent, but Home Assistant did not answer in time. It may still restart.")
 	}
-	return nil
+	return err
+}
+
+// RestartUnconfirmed reports a restart that was requested but not seen to
+// happen. It is not retryable: a retry could restart Home Assistant twice.
+func RestartUnconfirmed(code, message string) *APIError {
+	return &APIError{
+		Code:              code,
+		Message:           message,
+		Category:          "unknown_outcome",
+		Details:           map[string]any{"retryable": false},
+		SuggestedFix:      "Do not restart again. Check 'hab system health --json' until it answers, then the Home Assistant logs.",
+		SuggestedCommands: []string{"hab system health --json", "hab system logs"},
+	}
 }
 
 // lostToRestart reports whether the request was sent but its answer was lost.

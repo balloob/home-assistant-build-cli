@@ -24,6 +24,9 @@ var (
 // restartPollInterval is the pause between checks of whether Home Assistant is back.
 var restartPollInterval = 2 * time.Second
 
+// restartHomeAssistant is replaced by tests, which cannot wait out the request timeout.
+var restartHomeAssistant = client.RestAPI.Restart
+
 var systemRestartCmd = &cobra.Command{
 	Use:   "restart",
 	Short: "Restart Home Assistant",
@@ -101,8 +104,12 @@ func runSystemRestart(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = ws.Close() }()
 
-	if err := restClient.Restart(); err != nil {
-		return err
+	if err := restartHomeAssistant(restClient); err != nil {
+		// An unanswered request may still restart Home Assistant; waiting tells.
+		var apiErr *client.APIError
+		if restartNoWait || !errors.As(err, &apiErr) || apiErr.Category != "unknown_outcome" {
+			return err
+		}
 	}
 
 	message := "Restart initiated."
@@ -111,10 +118,15 @@ func runSystemRestart(cmd *cobra.Command, args []string) error {
 		defer stop()
 		ctx, cancel := context.WithTimeout(signalCtx, restartTimeout)
 		defer cancel()
-		if err := waitForRestart(ctx, ws.Disconnected()); err != nil {
+		recoveryMode, err := waitForRestart(ctx, ws.Disconnected())
+		if err != nil {
 			return restartUnconfirmedError(err, restartTimeout)
 		}
 		message = "Home Assistant restarted and is running."
+		if recoveryMode {
+			message = "Home Assistant restarted into recovery mode."
+			noteWarning("Home Assistant is in recovery mode and did not load your configuration. Check 'hab system logs'.")
+		}
 	}
 
 	output.PrintSuccessWithContext(nil, textMode, message, output.EnvelopeContext{Operation: "restart", ResourceType: "system"})
@@ -122,50 +134,47 @@ func runSystemRestart(cmd *cobra.Command, args []string) error {
 }
 
 // waitForRestart returns once the old instance is gone and a new one has
-// finished starting. It only returns an error when ctx ends.
-func waitForRestart(ctx context.Context, oldInstanceGone <-chan struct{}) error {
+// finished starting, saying whether that one is in recovery mode. It only
+// returns an error when ctx ends.
+func waitForRestart(ctx context.Context, oldInstanceGone <-chan struct{}) (recoveryMode bool, err error) {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	case <-oldInstanceGone:
 	}
-	for !homeAssistantRunning(ctx) {
+	for {
+		if running, recoveryMode := homeAssistantRunning(ctx); running {
+			return recoveryMode, nil
+		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(restartPollInterval):
 		}
 	}
-	return nil
 }
 
-func homeAssistantRunning(ctx context.Context) bool {
-	ws, err := getWSClientContext(ctx)
+func homeAssistantRunning(ctx context.Context) (running, recoveryMode bool) {
+	creds, err := getCredentials()
 	if err != nil {
-		return false
+		return false, false
+	}
+	ws := client.NewWebSocketClient(creds.URL, creds.AccessToken)
+	// This is polled already, so the connect does not retry on its own.
+	if ws.ConnectOnce(ctx) != nil {
+		return false, false
 	}
 	defer func() { _ = ws.Close() }()
 	// A booting instance may drop the connection without answering; ask again soon.
 	ws.Timeout = 10 * time.Second
 	result, err := ws.SendCommandContext(ctx, "get_config", nil)
 	config, ok := result.(map[string]any)
-	return err == nil && ok && config["state"] == "RUNNING"
+	return err == nil && ok && config["state"] == "RUNNING", config["recovery_mode"] == true
 }
 
-// restartUnconfirmedError is not retryable: retrying would restart Home Assistant again.
 func restartUnconfirmedError(cause error, timeout time.Duration) error {
-	code := client.ErrCodeTimeout
-	message := fmt.Sprintf("The restart was requested, but Home Assistant was not confirmed to be running again within %s.", timeout)
 	if errors.Is(cause, context.Canceled) {
-		code = client.ErrCodeCancelled
-		message = "The restart was requested, but waiting for Home Assistant was cancelled."
+		return client.RestartUnconfirmed(client.ErrCodeCancelled, "The restart was requested, but waiting for Home Assistant was cancelled.")
 	}
-	return &client.APIError{
-		Code:              code,
-		Message:           message,
-		Category:          "unknown_outcome",
-		Details:           map[string]any{"retryable": false},
-		SuggestedFix:      "Do not restart again. Check 'hab system health --json' until it answers, then the Home Assistant logs.",
-		SuggestedCommands: []string{"hab system health --json", "hab system logs"},
-	}
+	return client.RestartUnconfirmed(client.ErrCodeTimeout, fmt.Sprintf("The restart was requested, but Home Assistant was not confirmed to be running again within %s.", timeout))
 }

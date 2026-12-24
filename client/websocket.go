@@ -92,7 +92,7 @@ func (c *WebSocketClient) connectTimeout(ctx context.Context, err error) error {
 // command has been sent at that point.
 func (c *WebSocketClient) ConnectContext(ctx context.Context) error {
 	return retryGateway(ctx, func() (int, error) {
-		err := c.connect(ctx)
+		err := c.ConnectOnce(ctx)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) {
 			return apiErr.StatusCode, err
@@ -101,7 +101,8 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) error {
 	})
 }
 
-func (c *WebSocketClient) connect(ctx context.Context) (err error) {
+// ConnectOnce is ConnectContext without the retries, for callers that poll.
+func (c *WebSocketClient) ConnectOnce(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil && ctx.Err() != nil {
 			err = ctx.Err()

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -102,12 +103,20 @@ func TestGetRetryStopsWithContext(t *testing.T) {
 
 func TestWritesAreSentOnce(t *testing.T) {
 	shortRetryWaits(t, time.Millisecond)
+	upload := filepath.Join(t.TempDir(), "backup.tar")
+	if err := os.WriteFile(upload, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	writes := map[string]func(*RestClient) error{
 		"POST":   func(c *RestClient) error { _, err := c.Post("services/light/toggle", map[string]any{}); return err },
 		"PUT":    func(c *RestClient) error { _, err := c.Put("x", map[string]any{}); return err },
 		"DELETE": func(c *RestClient) error { _, err := c.Delete("x"); return err },
 		"RequestContext POST": func(c *RestClient) error {
 			_, err := c.RequestContext(context.Background(), http.MethodPost, "x", nil)
+			return err
+		},
+		"UploadFile": func(c *RestClient) error {
+			_, err := c.UploadFile(context.Background(), "backup/upload", url.Values{}, upload, nil)
 			return err
 		},
 	}
@@ -145,6 +154,47 @@ func TestRestart(t *testing.T) {
 	closed.Close()
 	if err := NewRestClient(closed.URL, "test").Restart(); err == nil {
 		t.Error("a refused connection counted as a restart")
+	}
+}
+
+// A restart request that times out may have restarted Home Assistant only if
+// it was sent.
+func TestRestartTimeout(t *testing.T) {
+	release := make(chan struct{})
+	var count atomic.Int32
+	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		<-release
+	}))
+	defer held.Close()
+	defer close(release)
+
+	// Accepts connections and says nothing, so the TLS handshake never ends.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+
+	for _, test := range []struct {
+		url  string
+		sent bool
+	}{
+		{held.URL, true},
+		{"https://" + silent.Addr().String(), false},
+	} {
+		err := NewRestClientWithOptions(test.url, "test", 300*time.Millisecond, true).Restart()
+		var apiErr *APIError
+		unknown := errors.As(err, &apiErr) && apiErr.Category == "unknown_outcome"
+		if err == nil || unknown != test.sent {
+			t.Errorf("sent %v: got %v", test.sent, err)
+		}
+		if unknown && (apiErr.Retryable || apiErr.Code != ErrCodeTimeout) {
+			t.Errorf("retryable %v, code %s", apiErr.Retryable, apiErr.Code)
+		}
+	}
+	if count.Load() != 1 {
+		t.Errorf("%d requests, want one", count.Load())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,8 @@ import (
 // Unless it refused (500), it then closes the open connections, is unreachable
 // for one attempt, and reports states in turn, repeating the last one.
 type restartServer struct {
-	restarts, states atomic.Int32
+	restarts, states           atomic.Int32
+	keepsRunning, intoRecovery atomic.Bool
 }
 
 func newRestartServer(t *testing.T, status int, states ...string) *restartServer {
@@ -28,7 +30,7 @@ func newRestartServer(t *testing.T, status int, states ...string) *restartServer
 	var down atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/services/homeassistant/restart" {
-			if ha.restarts.Add(1) == 1 && status != http.StatusInternalServerError {
+			if ha.restarts.Add(1) == 1 && status != http.StatusInternalServerError && !ha.keepsRunning.Load() {
 				down.Store(true)
 				close(stop)
 			}
@@ -62,7 +64,7 @@ func newRestartServer(t *testing.T, status int, states ...string) *restartServer
 			}
 		}()
 		restarted := stop
-		if ha.restarts.Load() > 0 {
+		if ha.restarts.Load() > 0 && !ha.keepsRunning.Load() {
 			restarted = nil // This connection is to the new instance.
 		}
 		for {
@@ -74,7 +76,7 @@ func newRestartServer(t *testing.T, status int, states ...string) *restartServer
 					return
 				}
 				state := states[min(int(ha.states.Add(1))-1, len(states)-1)]
-				_ = conn.WriteJSON(map[string]any{"id": command["id"], "type": "result", "success": true, "result": map[string]any{"state": state}})
+				_ = conn.WriteJSON(map[string]any{"id": command["id"], "type": "result", "success": true, "result": map[string]any{"state": state, "recovery_mode": ha.intoRecovery.Load()}})
 			}
 		}
 	}))
@@ -124,6 +126,61 @@ func TestRestartRefused(t *testing.T) {
 	}
 	if ha.restarts.Load() != 1 {
 		t.Fatalf("%d restarts", ha.restarts.Load())
+	}
+}
+
+// The old instance still answers RUNNING, which must not count as restarted.
+func TestRestartNeedsTheOldConnectionToClose(t *testing.T) {
+	ha := newRestartServer(t, http.StatusOK, "RUNNING")
+	ha.keepsRunning.Store(true)
+	restartTimeout = 300 * time.Millisecond
+	var apiErr *client.APIError
+	if err := runSystemRestart(systemRestartCmd, nil); !errors.As(err, &apiErr) || apiErr.Code != client.ErrCodeTimeout {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRestartUnansweredRequest(t *testing.T) {
+	previous := restartHomeAssistant
+	t.Cleanup(func() { restartHomeAssistant = previous })
+	restartHomeAssistant = func(c client.RestAPI) error {
+		if err := c.Restart(); err != nil {
+			return err
+		}
+		return client.RestartUnconfirmed(client.ErrCodeTimeout, "unanswered")
+	}
+	for _, noWait := range []bool{false, true} {
+		ha := newRestartServer(t, http.StatusOK, "RUNNING")
+		restartNoWait = noWait
+		err := runSystemRestart(systemRestartCmd, nil)
+		var apiErr *client.APIError
+		if noWait && (!errors.As(err, &apiErr) || apiErr.Category != "unknown_outcome") {
+			t.Fatalf("--no-wait: got %v", err)
+		}
+		if !noWait && (err != nil || ha.states.Load() != 1) {
+			t.Fatalf("waiting: err %v after %d state checks", err, ha.states.Load())
+		}
+	}
+}
+
+func TestRestartIntoRecoveryMode(t *testing.T) {
+	ha := newRestartServer(t, http.StatusOK, "RUNNING")
+	ha.intoRecovery.Store(true)
+	executionMetadataMu.Lock()
+	previous := executionMetadata
+	executionMetadata = map[string]any{}
+	executionMetadataMu.Unlock()
+	t.Cleanup(func() {
+		executionMetadataMu.Lock()
+		executionMetadata = previous
+		executionMetadataMu.Unlock()
+	})
+	if err := runSystemRestart(systemRestartCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	warnings, _ := getExecutionMetadata()["warnings"].([]string)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "recovery mode") {
+		t.Fatalf("warnings %v", warnings)
 	}
 }
 
