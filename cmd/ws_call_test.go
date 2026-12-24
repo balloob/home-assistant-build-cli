@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/home-assistant/hab/client"
 	"github.com/spf13/cobra"
@@ -69,6 +70,20 @@ func TestWSCallRejectsAndPreviewsWithoutConnecting(t *testing.T) {
 	if connections.Load() != 0 || strings.Contains(out, "private value") || !strings.Contains(out, "config/area_registry/create") {
 		t.Fatalf("plan: %d connections: %s", connections.Load(), out)
 	}
+}
+
+func TestWSCallTimeoutIsUnknownOutcome(t *testing.T) {
+	requests, _ := appTestServer(t, noReply{}, nil)
+	start := time.Now()
+	_, err := executeAppTest(t, newWSCallCommand(), "config/area_registry/delete", "--data", `{"area_id":"kitchen"}`, "--timeout", "100ms")
+	code, _, details := classifyError(err)
+	if code != client.ErrCodeTimeout || details["category"] != "unknown_outcome" || details["retryable"] != false {
+		t.Fatalf("lost command: %s, %v, %v", code, details, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("--timeout was ignored: waited %s", elapsed)
+	}
+	<-requests // The command was sent before the timeout.
 }
 
 func TestWSCallReturnsServerError(t *testing.T) {

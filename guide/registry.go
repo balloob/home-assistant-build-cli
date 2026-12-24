@@ -529,7 +529,7 @@ var topicRegistry = []topicDef{
 		Filename: "operations",
 	},
 	{Topic: Topic{
-		ID: "management", Title: "Instance Management", Summary: "Manage integration flows, Assist, statistics, repairs, host settings, credentials, archives, and media.",
+		ID: "management", Title: "Instance Management", Summary: "Manage integration flows, Assist, statistics, repairs, host settings, credentials, archives, media, and raw WebSocket commands.",
 		RelatedTopics:        []string{"operations", "apps", "auth", "input-output"},
 		SuggestedCommands:    []string{"hab integration flow list --json", "hab assist pipeline list --json", "hab statistics validate --json", "hab system config get --json", "hab media browse --json"},
 		Prerequisites:        []string{"Authenticate as an administrator. Host and app commands require Supervisor."},
