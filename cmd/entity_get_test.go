@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/home-assistant/hab/auth"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 func TestEntityGetCameraCapabilities(t *testing.T) {
@@ -19,7 +20,7 @@ func TestEntityGetCameraCapabilities(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/states/", func(w http.ResponseWriter, r *http.Request) {
 		entityID := strings.TrimPrefix(r.URL.Path, "/api/states/")
-		if entityID == "camera.disabled" {
+		if entityID == "camera.disabled" || entityID == "camera.missing" {
 			http.NotFound(w, r)
 			return
 		}
@@ -41,7 +42,7 @@ func TestEntityGetCameraCapabilities(t *testing.T) {
 			result, failure := any(map[string]any{}), ""
 			switch message["type"] {
 			case "config/entity_registry/get":
-				if message["entity_id"] == "camera.yaml" {
+				if message["entity_id"] == "camera.yaml" || message["entity_id"] == "camera.missing" {
 					failure = "Entity not found"
 				}
 			case "camera/capabilities":
@@ -50,7 +51,7 @@ func TestEntityGetCameraCapabilities(t *testing.T) {
 				switch message["entity_id"] {
 				case "camera.off":
 					failure = "Camera is off"
-				case "camera.disabled":
+				case "camera.disabled", "camera.missing":
 					failure = "Camera not found"
 				}
 			}
@@ -70,6 +71,29 @@ func TestEntityGetCameraCapabilities(t *testing.T) {
 	t.Cleanup(func() { cachedAuthMgr = previous })
 	t.Cleanup(resetExecutionMetadata)
 
+	run := func(t *testing.T, entityID string, text bool) (string, error) {
+		t.Helper()
+		resetExecutionMetadata()
+		capabilityRequests.Store(0)
+		return executeAppTest(t, &cobra.Command{Use: "get", RunE: func(cmd *cobra.Command, args []string) error {
+			viper.Set("text", text)
+			return runEntityGet(cmd, args)
+		}}, entityID)
+	}
+
+	t.Run("text output lists the stream types", func(t *testing.T) {
+		out, err := run(t, "camera.porch", true)
+		if err != nil || !strings.Contains(out, "frontend_stream_types: hls, web_rtc") {
+			t.Fatalf("%s, %v", out, err)
+		}
+	})
+	t.Run("a missing camera notes nothing", func(t *testing.T) {
+		out, err := run(t, "camera.missing", false)
+		if ctx := getExecutionEnvelopeContext(); err == nil || len(ctx.Warnings) != 0 || len(ctx.MissingSections) != 0 {
+			t.Fatalf("%s, %v, %v, %v", out, err, ctx.Warnings, ctx.MissingSections)
+		}
+	})
+
 	for _, tc := range []struct {
 		entityID, warning string
 		capabilities      bool
@@ -82,9 +106,7 @@ func TestEntityGetCameraCapabilities(t *testing.T) {
 		{"light.porch", "", false, []string{}},
 	} {
 		t.Run(tc.entityID, func(t *testing.T) {
-			resetExecutionMetadata()
-			capabilityRequests.Store(0)
-			out, err := executeAppTest(t, &cobra.Command{Use: "get", RunE: runEntityGet}, tc.entityID)
+			out, err := run(t, tc.entityID, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -76,12 +76,15 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	}
 	defer ws.Close()
 
-	// Phase 1: fetch state (REST) and registry (WS) concurrently.
+	// Phase 1: fetch state (REST), registry (WS), and camera capabilities (WS)
+	// concurrently.
 	var (
-		state       map[string]interface{}
-		registry    map[string]interface{}
-		stateErr    error
-		registryErr error
+		state           map[string]interface{}
+		registry        map[string]interface{}
+		capabilities    interface{}
+		stateErr        error
+		registryErr     error
+		capabilitiesErr error
 	)
 
 	var wg sync.WaitGroup
@@ -94,12 +97,28 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		defer wg.Done()
 		registry, registryErr = ws.EntityRegistryGet(entityID)
 	}()
+	if isCamera {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			capabilities, capabilitiesErr = ws.SendCommand("camera/capabilities", map[string]interface{}{"entity_id": entityID})
+		}()
+	}
 	wg.Wait()
 
 	// A disabled entity has a registry entry but no state; only a 404 may
 	// fall through to the registry so auth/network errors still surface.
 	if stateErr != nil && (!isNotFoundError(stateErr) || registryErr != nil) {
 		return stateErr
+	}
+	// The entity exists. Home Assistant refuses capabilities for a camera that is
+	// off or not loaded.
+	if capabilitiesErr != nil {
+		noteFallback(fmt.Sprintf("camera capabilities unavailable: %v", capabilitiesErr))
+		noteMissingSection("capabilities")
+	}
+	if textMode {
+		joinStreamTypes(capabilities)
 	}
 	if registryErr != nil {
 		// Entity might not be in registry, just return state
@@ -108,21 +127,17 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		noteMissingSection("device")
 		noteMissingSection("related")
 		// A camera without a unique_id has no registry entry but has capabilities.
-		if isCamera {
-			if capabilities := cameraCapabilities(ws, entityID); capabilities != nil {
-				state["capabilities"] = capabilities
-			}
+		if capabilities != nil {
+			state["capabilities"] = capabilities
 		}
 		output.PrintOutputWithContext(state, textMode, "", output.EnvelopeContext{Operation: "get", ResourceType: "entity"})
 		return nil
 	}
 
-	// Phase 2: fetch camera capabilities and optional device and related data
-	// concurrently.
+	// Phase 2: fetch optional device and related data concurrently.
 	var (
 		deviceResult  map[string]interface{}
 		relatedResult map[string][]string
-		capabilities  interface{}
 	)
 
 	var wg2 sync.WaitGroup
@@ -145,13 +160,6 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 				noteFallback("entity related search failed; returned state and registry data without related items")
 				noteMissingSection("related")
 			}
-		}()
-	}
-	if isCamera {
-		wg2.Add(1)
-		go func() {
-			defer wg2.Done()
-			capabilities = cameraCapabilities(ws, entityID)
 		}()
 	}
 	wg2.Wait()
@@ -187,16 +195,19 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// cameraCapabilities returns the camera/capabilities result, or nil after noting
-// why it is missing: Home Assistant refuses a camera that is off or not loaded.
-func cameraCapabilities(ws client.WebSocketAPI, entityID string) interface{} {
-	result, err := ws.SendCommand("camera/capabilities", map[string]interface{}{"entity_id": entityID})
-	if err != nil {
-		noteFallback(fmt.Sprintf("camera capabilities unavailable: %v", err))
-		noteMissingSection("capabilities")
-		return nil
+// joinStreamTypes makes frontend_stream_types readable in text output, where the
+// formatter prints a nested list as "...".
+func joinStreamTypes(capabilities interface{}) {
+	fields, _ := capabilities.(map[string]interface{})
+	types, ok := fields["frontend_stream_types"].([]interface{})
+	if !ok {
+		return
 	}
-	return result
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = fmt.Sprint(t)
+	}
+	fields["frontend_stream_types"] = strings.Join(names, ", ")
 }
 
 // isNotFoundError reports whether err is a NOT_FOUND API error.
