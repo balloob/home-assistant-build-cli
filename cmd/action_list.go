@@ -19,10 +19,19 @@ var actionListCmd = &cobra.Command{
 
 Use --entity to list only the actions that apply to one entity, as Home
 Assistant 2025.12+ decides from its domain, integration, and supported
-features. That includes generic ones such as homeassistant.toggle; give a
-domain too to leave them out. Home Assistant expands a group.* entity or a
-lock group into its members, so it lists the actions of any of them. A
-disabled entity has no state and is reported as not found.`,
+features.
+
+Only actions that declare a target are listed. Those that declare none are
+left out, such as homeassistant.update_entity, which takes the entity as a
+data field, and a script's own script.<name>.
+
+The list includes generic actions such as homeassistant.toggle. Giving a
+domain as well keeps only that domain's actions, which also drops integration
+actions such as frigate.ptz.
+
+Home Assistant expands a group.* entity or a lock group into its members, so
+it lists the actions of any of them. A disabled entity has no state and is
+reported as not found.`,
 	Example: `hab action list
 hab action list light
 hab action list --entity cover.garage_door
@@ -81,8 +90,7 @@ func runActionList(cmd *cobra.Command, args []string) error {
 			}
 		}
 		actions = slices.DeleteFunc(actions, func(action map[string]interface{}) bool {
-			id, _ := action["action"].(string)
-			return !applicable[id]
+			return !slices.Contains(applicable, action["action"])
 		})
 	}
 	output.PrintOutputWithContext(actions, textMode, "", output.EnvelopeContext{Operation: "list", ResourceType: "action"})
@@ -90,7 +98,7 @@ func runActionList(cmd *cobra.Command, args []string) error {
 }
 
 // entityActions returns the IDs of the actions that apply to the entity.
-func entityActions(restClient client.RestAPI, entityID string) (map[string]bool, error) {
+func entityActions(restClient client.RestAPI, entityID string) ([]interface{}, error) {
 	// Home Assistant answers with an empty list for an entity that does not exist.
 	if _, err := restClient.GetState(entityID); err != nil {
 		return nil, err
@@ -107,13 +115,7 @@ func entityActions(restClient client.RestAPI, entityID string) (map[string]bool,
 		return nil, err
 	}
 	ids, _ := result.([]interface{})
-	applicable := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if s, ok := id.(string); ok {
-			applicable[s] = true
-		}
-	}
-	return applicable, nil
+	return ids, nil
 }
 
 // collectActions iterates over service definitions, optionally filters by
