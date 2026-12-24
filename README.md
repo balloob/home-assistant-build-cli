@@ -186,6 +186,7 @@ hab entity get light.living_room
 hab entity get light.living_room --device
 hab entity get light.living_room --related
 # A disabled entity returns its registry data with "state": null
+# camera.* entities also return "capabilities" (stream types, two-way audio)
 
 # Search entities by text
 hab entity search motion

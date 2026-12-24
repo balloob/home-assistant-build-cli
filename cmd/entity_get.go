@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/home-assistant/hab/client"
@@ -22,7 +23,11 @@ var entityGetCmd = &cobra.Command{
 	Long: `Get the current state, attributes, and registry data of an entity.
 
 Use --related to show related automations, scripts, scenes, and devices.
-Use --device to include the parent device information.`,
+Use --device to include the parent device information.
+
+Camera entities also include "capabilities": the frontend stream types and
+whether two-way audio is available. It is left out for a camera that is off or
+not loaded.`,
 	Example: `  hab entity get light.kitchen
   hab entity get sensor.temperature -D
   hab entity get light.kitchen -r`,
@@ -44,6 +49,7 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	textMode := getTextMode()
+	isCamera := strings.HasPrefix(entityID, "camera.")
 
 	// Get both clients up-front so we can issue parallel requests.
 	restClient, err := getRESTClient()
@@ -58,6 +64,9 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		noteMissingSection("registry")
 		noteMissingSection("device")
 		noteMissingSection("related")
+		if isCamera {
+			noteMissingSection("capabilities")
+		}
 		state, stateErr := restClient.GetState(entityID)
 		if stateErr != nil {
 			return stateErr
@@ -94,18 +103,26 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	}
 	if registryErr != nil {
 		// Entity might not be in registry, just return state
-		noteFallback("entity registry unavailable for target; returned REST state only")
+		noteFallback("entity registry unavailable for target; returned state without registry, device, or related data")
 		noteMissingSection("registry")
 		noteMissingSection("device")
 		noteMissingSection("related")
+		// A camera without a unique_id has no registry entry but has capabilities.
+		if isCamera {
+			if capabilities := cameraCapabilities(ws, entityID); capabilities != nil {
+				state["capabilities"] = capabilities
+			}
+		}
 		output.PrintOutputWithContext(state, textMode, "", output.EnvelopeContext{Operation: "get", ResourceType: "entity"})
 		return nil
 	}
 
-	// Phase 2: fetch optional device and related data concurrently.
+	// Phase 2: fetch camera capabilities and optional device and related data
+	// concurrently.
 	var (
 		deviceResult  map[string]interface{}
 		relatedResult map[string][]string
+		capabilities  interface{}
 	)
 
 	var wg2 sync.WaitGroup
@@ -128,6 +145,13 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 				noteFallback("entity related search failed; returned state and registry data without related items")
 				noteMissingSection("related")
 			}
+		}()
+	}
+	if isCamera {
+		wg2.Add(1)
+		go func() {
+			defer wg2.Done()
+			capabilities = cameraCapabilities(ws, entityID)
 		}()
 	}
 	wg2.Wait()
@@ -155,9 +179,24 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	if len(relatedResult) > 0 {
 		result["related"] = relatedResult
 	}
+	if capabilities != nil {
+		result["capabilities"] = capabilities
+	}
 
 	output.PrintOutputWithContext(result, textMode, "", output.EnvelopeContext{Operation: "get", ResourceType: "entity"})
 	return nil
+}
+
+// cameraCapabilities returns the camera/capabilities result, or nil after noting
+// why it is missing: Home Assistant refuses a camera that is off or not loaded.
+func cameraCapabilities(ws client.WebSocketAPI, entityID string) interface{} {
+	result, err := ws.SendCommand("camera/capabilities", map[string]interface{}{"entity_id": entityID})
+	if err != nil {
+		noteFallback(fmt.Sprintf("camera capabilities unavailable: %v", err))
+		noteMissingSection("capabilities")
+		return nil
+	}
+	return result
 }
 
 // isNotFoundError reports whether err is a NOT_FOUND API error.
