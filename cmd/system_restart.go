@@ -145,6 +145,8 @@ func homeAssistantRunning(ctx context.Context) bool {
 		return false
 	}
 	defer func() { _ = ws.Close() }()
+	// A booting instance may drop the connection without answering; ask again soon.
+	ws.Timeout = 10 * time.Second
 	result, err := ws.SendCommandContext(ctx, "get_config", nil)
 	config, ok := result.(map[string]any)
 	return err == nil && ok && config["state"] == "RUNNING"
