@@ -45,7 +45,7 @@ run_misc_tests() {
     log_test "action list --entity"
     helper_id=$(run_hab helper input-boolean create "Action Filter Test" | jq -r '.data.id // empty')
     OUTPUT=$(run_hab action list --entity "input_boolean.$helper_id")
-    if echo "$OUTPUT" | jq -e '[.data[].action] | contains(["input_boolean.toggle", "homeassistant.turn_on"]) and (any(startswith("light.")) | not)' > /dev/null 2>&1; then
+    if echo "$OUTPUT" | jq -e '[.data[].action] | contains(["input_boolean.toggle", "homeassistant.turn_on"]) and (any(. == "homeassistant.restart") | not)' > /dev/null 2>&1; then
         pass "action list --entity"
     else
         fail "action list --entity: $OUTPUT"

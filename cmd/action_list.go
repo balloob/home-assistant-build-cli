@@ -20,7 +20,9 @@ var actionListCmd = &cobra.Command{
 Use --entity to list only the actions that apply to one entity, as Home
 Assistant 2025.12+ decides from its domain, integration, and supported
 features. That includes generic ones such as homeassistant.toggle; give a
-domain too to leave them out.`,
+domain too to leave them out. Home Assistant expands a group.* entity or a
+lock group into its members, so it lists the actions of any of them. A
+disabled entity has no state and is reported as not found.`,
 	Example: `hab action list
 hab action list light
 hab action list --entity cover.garage_door
@@ -46,6 +48,11 @@ func runActionList(cmd *cobra.Command, args []string) error {
 	var domain string
 	if len(args) > 0 {
 		domain = args[0]
+	}
+
+	// An unset shell variable must not turn the filter off.
+	if actionListEntity == "" && (cmd.Flags().Changed("entity") || cmd.Flags().Changed("entity-id")) {
+		return inputErrorf("--entity cannot be empty")
 	}
 
 	textMode := getTextMode()

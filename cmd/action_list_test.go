@@ -92,46 +92,57 @@ func TestActionListForEntity(t *testing.T) {
 	t.Cleanup(func() { actionListEntity = "" })
 	t.Cleanup(resetExecutionMetadata)
 
-	for _, tc := range []struct {
-		entityID, domain string
-		actions          []string
-		warned           bool
-	}{
-		{"light.porch", "", []string{"homeassistant.toggle", "light.turn_on"}, false},
-		{"light.porch", "light", []string{"light.turn_on"}, false},
-		{"light.restored", "", []string{}, true},
-	} {
-		resetExecutionMetadata()
-		actionListEntity = tc.entityID
-		args := []string{}
-		if tc.domain != "" {
-			args = append(args, tc.domain)
-		}
-		out, err := executeAppTest(t, &cobra.Command{Use: "list", RunE: runActionList}, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var envelope struct {
-			Data []struct {
-				Action string
-			}
-			Warnings []string
-		}
-		if err := json.Unmarshal([]byte(out), &envelope); err != nil {
-			t.Fatal(err)
-		}
-		actions := []string{}
-		for _, a := range envelope.Data {
-			actions = append(actions, a.Action)
-		}
-		if !slices.Equal(actions, tc.actions) || (len(envelope.Warnings) > 0) != tc.warned {
-			t.Errorf("%s %q: %s", tc.entityID, tc.domain, out)
-		}
+	newCommand := func() *cobra.Command {
+		cmd := &cobra.Command{Use: "list", RunE: runActionList}
+		cmd.Flags().StringVarP(&actionListEntity, "entity", "e", "", "")
+		cmd.Flags().StringVar(&actionListEntity, "entity-id", "", "")
+		return cmd
 	}
 
-	actionListEntity = "light.missing"
-	_, err := executeAppTest(t, &cobra.Command{Use: "list", RunE: runActionList})
-	if code, _, _ := classifyError(err); code != "NOT_FOUND" {
-		t.Fatalf("missing entity: %v", err)
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		actions []string
+		warned  bool
+		errCode string
+	}{
+		{name: "no filter", args: []string{"light"}, actions: []string{"light.turn_off", "light.turn_on"}},
+		{name: "entity", args: []string{"--entity", "light.porch"}, actions: []string{"homeassistant.toggle", "light.turn_on"}},
+		{name: "entity and domain", args: []string{"light", "--entity-id", "light.porch"}, actions: []string{"light.turn_on"}},
+		{name: "no actions", args: []string{"-e", "light.restored"}, actions: []string{}, warned: true},
+		{name: "missing entity", args: []string{"--entity", "light.missing"}, errCode: "NOT_FOUND"},
+		{name: "empty --entity", args: []string{"--entity", ""}, errCode: "INPUT_ERROR"},
+		{name: "empty -e", args: []string{"-e", ""}, errCode: "INPUT_ERROR"},
+		{name: "empty --entity-id", args: []string{"--entity-id="}, errCode: "INPUT_ERROR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetExecutionMetadata()
+			out, err := executeAppTest(t, newCommand(), tc.args...)
+			if tc.errCode != "" {
+				if code, _, _ := classifyError(err); code != tc.errCode {
+					t.Fatalf("error = %v, want %s", err, tc.errCode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var envelope struct {
+				Data []struct {
+					Action string
+				}
+				Warnings []string
+			}
+			if err := json.Unmarshal([]byte(out), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			actions := []string{}
+			for _, a := range envelope.Data {
+				actions = append(actions, a.Action)
+			}
+			if !slices.Equal(actions, tc.actions) || (len(envelope.Warnings) > 0) != tc.warned {
+				t.Errorf("unexpected output: %s", out)
+			}
+		})
 	}
 }
