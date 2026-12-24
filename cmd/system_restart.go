@@ -10,6 +10,7 @@ import (
 
 	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
+	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -155,21 +156,31 @@ func waitForRestart(ctx context.Context, oldInstanceGone <-chan struct{}) (recov
 }
 
 func homeAssistantRunning(ctx context.Context) (running, recoveryMode bool) {
+	config, err := polledConfig(ctx)
+	if err != nil {
+		// Expected while it boots; --verbose shows a cause that will not pass.
+		log.WithError(err).Debug("Home Assistant is not back yet")
+	}
+	return config["state"] == "RUNNING", config["recovery_mode"] == true
+}
+
+// polledConfig connects once and returns get_config of whatever answers.
+func polledConfig(ctx context.Context) (map[string]any, error) {
 	creds, err := getCredentials()
 	if err != nil {
-		return false, false
+		return nil, err
 	}
 	ws := client.NewWebSocketClient(creds.URL, creds.AccessToken)
 	// This is polled already, so the connect does not retry on its own.
-	if ws.ConnectOnce(ctx) != nil {
-		return false, false
+	if err := ws.ConnectOnce(ctx); err != nil {
+		return nil, err
 	}
 	defer func() { _ = ws.Close() }()
 	// A booting instance may drop the connection without answering; ask again soon.
 	ws.Timeout = 10 * time.Second
 	result, err := ws.SendCommandContext(ctx, "get_config", nil)
-	config, ok := result.(map[string]any)
-	return err == nil && ok && config["state"] == "RUNNING", config["recovery_mode"] == true
+	config, _ := result.(map[string]any)
+	return config, err
 }
 
 func restartUnconfirmedError(cause error, timeout time.Duration) error {

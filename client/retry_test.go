@@ -157,6 +157,51 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+// A connection that drops during the TLS handshake never carried the request.
+func TestRestartDroppedDuringHandshake(t *testing.T) {
+	for _, reset := range []bool{false, true} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = conn.Read(make([]byte, 1024)) // the ClientHello
+				if reset {
+					_ = conn.(*net.TCPConn).SetLinger(0)
+				}
+				_ = conn.Close()
+			}
+		}()
+		err = NewRestClientWithOptions("https://"+listener.Addr().String(), "test", 5*time.Second, false).Restart()
+		var apiErr *APIError
+		if err == nil || errors.As(err, &apiErr) {
+			t.Errorf("reset %v: got %v, want a plain failure", reset, err)
+		}
+		_ = listener.Close()
+	}
+}
+
+// A reverse proxy speaks TLS and HTTP/2; a drop after the request still counts.
+func TestRestartDroppedOverHTTP2(t *testing.T) {
+	var proto atomic.Value
+	var server *httptest.Server
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proto.Store(r.Proto)
+		server.CloseClientConnections()
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	if err := NewRestClientWithOptions(server.URL, "test", 5*time.Second, false).Restart(); err != nil || proto.Load() != "HTTP/2.0" {
+		t.Fatalf("over %v: %v", proto.Load(), err)
+	}
+}
+
 // A restart request that times out may have restarted Home Assistant only if
 // it was sent.
 func TestRestartTimeout(t *testing.T) {

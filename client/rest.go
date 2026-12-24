@@ -343,8 +343,8 @@ func (c *RestClient) CheckConfig() (map[string]interface{}, error) {
 }
 
 // Restart restarts Home Assistant. It stops the server that has to answer, so
-// a gateway error or a dropped connection means the restart has started. Only
-// call it on an instance known to be reachable. A request that was sent but not
+// a gateway error, or a connection dropped after the request was written, means
+// the restart has started. Only call it on an instance known to be reachable. A request that was sent but not
 // answered in time returns a RestartUnconfirmed error.
 func (c *RestClient) Restart() error {
 	var sent atomic.Bool
@@ -357,7 +357,7 @@ func (c *RestClient) Restart() error {
 	// shortcut: a gateway error counts as a restart even if only the proxy failed,
 	// when the WebSocket then drops for its own reason, or always with --no-wait.
 	// Ask for more proof than a closed connection if that ever happens.
-	case err == nil || lostToRestart(err):
+	case err == nil || lostToRestart(err, sent.Load()):
 		return nil
 	case sent.Load() && errors.As(err, &netErr) && netErr.Timeout():
 		return RestartUnconfirmed(ErrCodeTimeout, "The restart request was sent, but Home Assistant did not answer in time. It may still restart.")
@@ -378,16 +378,21 @@ func RestartUnconfirmed(code, message string) *APIError {
 	}
 }
 
-// lostToRestart reports whether the request was sent but its answer was lost.
-// A 500 is Home Assistant refusing to restart, and a dial error never sent it.
-func lostToRestart(err error) bool {
+// lostToRestart reports whether the restart cost the request its answer. A
+// gateway error is an answer, so the request went out; a dropped connection
+// counts only if the request was sent, as it can also drop during the TLS
+// handshake. A 500 is Home Assistant refusing to restart.
+func lostToRestart(err error, sent bool) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
 		return isGatewayStatus(apiErr.StatusCode)
 	}
+	if !sent {
+		return false
+	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
-		return (opErr.Op == "read" || opErr.Op == "write") && !opErr.Timeout()
+		return opErr.Op == "read" && !opErr.Timeout()
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
