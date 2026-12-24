@@ -2,31 +2,43 @@ package cmd
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
 
+var actionListEntity string
+
 var actionListCmd = &cobra.Command{
 	Use:   "list [domain]",
 	Short: "List available actions",
-	Long:  `List all available actions, optionally filtered by domain.`,
+	Long: `List all available actions, optionally filtered by domain.
+
+Use --entity to list only the actions that apply to one entity, as Home
+Assistant 2025.12+ decides from its domain, integration, and supported
+features. That includes generic ones such as homeassistant.toggle; give a
+domain too to leave them out.`,
 	Example: `hab action list
 hab action list light
-hab action list climate --json`,
+hab action list --entity cover.garage_door
+hab action list light --entity light.kitchen --json`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runActionList,
 }
 
 func init() {
 	actionCmd.AddCommand(actionListCmd)
+	actionListCmd.Flags().StringVarP(&actionListEntity, "entity", "e", "", "Only actions that apply to this entity")
+	actionListCmd.Flags().StringVar(&actionListEntity, "entity-id", "", "Alias for --entity")
 	mergeSchemaAnnotation(actionListCmd, SchemaAnnotation{
 		SideEffect:   "read",
 		OutputMode:   "json_envelope",
-		Capabilities: []string{"auth", "rest"},
+		Capabilities: []string{"auth", "rest", "ws"},
 		ResourceType: "action",
-		InputSources: []string{"args"},
+		InputSources: []string{"args", "flags"},
 	})
 }
 
@@ -49,8 +61,52 @@ func runActionList(cmd *cobra.Command, args []string) error {
 	}
 
 	actions := collectActions(services, domain, nil)
+	if actionListEntity != "" {
+		applicable, err := entityActions(restClient, actionListEntity)
+		if err != nil {
+			return err
+		}
+		if len(applicable) == 0 {
+			note := fmt.Sprintf("Home Assistant reports no actions for %s; it only lists entities that their integration has loaded.", actionListEntity)
+			noteWarning(note)
+			if textMode {
+				fmt.Println(note)
+			}
+		}
+		actions = slices.DeleteFunc(actions, func(action map[string]interface{}) bool {
+			id, _ := action["action"].(string)
+			return !applicable[id]
+		})
+	}
 	output.PrintOutputWithContext(actions, textMode, "", output.EnvelopeContext{Operation: "list", ResourceType: "action"})
 	return nil
+}
+
+// entityActions returns the IDs of the actions that apply to the entity.
+func entityActions(restClient client.RestAPI, entityID string) (map[string]bool, error) {
+	// Home Assistant answers with an empty list for an entity that does not exist.
+	if _, err := restClient.GetState(entityID); err != nil {
+		return nil, err
+	}
+	ws, err := getWSClient()
+	if err != nil {
+		return nil, err
+	}
+	defer ws.Close()
+	result, err := ws.SendCommand("get_services_for_target", map[string]interface{}{
+		"target": map[string]interface{}{"entity_id": []string{entityID}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids, _ := result.([]interface{})
+	applicable := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if s, ok := id.(string); ok {
+			applicable[s] = true
+		}
+	}
+	return applicable, nil
 }
 
 // collectActions iterates over service definitions, optionally filters by

@@ -285,6 +285,7 @@ hab search related area <area_id>
 # Discover available actions and docs
 hab action list
 hab action list light
+hab action list --entity cover.garage_door   # only what applies to it (HA 2025.12+)
 hab action docs homeassistant.turn_on
 hab action data
 

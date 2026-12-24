@@ -17,6 +17,7 @@ Use this topic for actions, automations, scripts, scenes, templates, and categor
 ```bash
 hab action list --json
 hab action list light --json
+hab action list --entity <entity_id> --json  # only what applies to it
 hab action docs light.turn_on --json
 hab action data --json
 ```
