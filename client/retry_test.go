@@ -136,17 +136,22 @@ func TestWritesAreSentOnce(t *testing.T) {
 	}
 }
 
+func restartUnknown(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Category == "unknown_outcome" && apiErr.DetailsMap()["retryable"] == false
+}
+
 func TestRestart(t *testing.T) {
 	for _, status := range []int{200, 502, 503, 504, 400, 401, 500} {
 		server, count := sequenceServer(t, status)
 		err := NewRestClient(server.URL, "test").Restart()
-		if initiated := status == 200 || isGatewayStatus(status); (err == nil) != initiated || count.Load() != 1 {
+		if (err == nil) != (status == 200) || count.Load() != 1 || restartUnknown(err) != isGatewayStatus(status) {
 			t.Errorf("status %d: err %v after %d requests", status, err, count.Load())
 		}
 	}
 	for _, reset := range []bool{false, true} {
 		server, count := dropServer(t, reset)
-		if err := NewRestClient(server.URL, "test").Restart(); err != nil || count.Load() != 1 {
+		if err := NewRestClient(server.URL, "test").Restart(); !restartUnknown(err) || count.Load() != 1 {
 			t.Errorf("dropped (reset %v): err %v after %d requests", reset, err, count.Load())
 		}
 	}
@@ -197,7 +202,7 @@ func TestRestartDroppedOverHTTP2(t *testing.T) {
 	server.EnableHTTP2 = true
 	server.StartTLS()
 	defer server.Close()
-	if err := NewRestClientWithOptions(server.URL, "test", 5*time.Second, false).Restart(); err != nil || proto.Load() != "HTTP/2.0" {
+	if err := NewRestClientWithOptions(server.URL, "test", 5*time.Second, false).Restart(); !restartUnknown(err) || proto.Load() != "HTTP/2.0" {
 		t.Fatalf("over %v: %v", proto.Load(), err)
 	}
 }

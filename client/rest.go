@@ -342,23 +342,26 @@ func (c *RestClient) CheckConfig() (map[string]interface{}, error) {
 	return c.postMap("config/core/check_config", nil)
 }
 
-// Restart restarts Home Assistant. It stops the server that has to answer, so
-// a gateway error, or a connection dropped after the request was written, means
-// the restart has started. Only call it on an instance known to be reachable. A request that was sent but not
-// answered in time returns a RestartUnconfirmed error.
+// Home Assistant can stop before it answers. The caller must verify an
+// unconfirmed restart before reporting success.
 func (c *RestClient) Restart() error {
 	var sent atomic.Bool
 	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
 	})
 	_, err := c.RequestContext(ctx, http.MethodPost, "services/homeassistant/restart", nil)
+	if err == nil {
+		return nil
+	}
+	var apiErr *APIError
 	var netErr net.Error
 	switch {
-	// shortcut: a gateway error counts as a restart even if only the proxy failed,
-	// when the WebSocket then drops for its own reason, or always with --no-wait.
-	// Ask for more proof than a closed connection if that ever happens.
-	case err == nil || lostToRestart(err, sent.Load()):
-		return nil
+	case errors.As(err, &apiErr) && isGatewayStatus(apiErr.StatusCode):
+		unconfirmed := RestartUnconfirmed(apiErr.Code, fmt.Sprintf("Gateway returned HTTP %d. Home Assistant may still restart.", apiErr.StatusCode))
+		unconfirmed.StatusCode = apiErr.StatusCode
+		return unconfirmed
+	case sent.Load() && droppedRestartResponse(err):
+		return RestartUnconfirmed(ErrCodeConnectionError, "The connection closed before Home Assistant confirmed the restart.")
 	case sent.Load() && errors.As(err, &netErr) && netErr.Timeout():
 		return RestartUnconfirmed(ErrCodeTimeout, "The restart request was sent, but Home Assistant did not answer in time. It may still restart.")
 	}
@@ -378,18 +381,7 @@ func RestartUnconfirmed(code, message string) *APIError {
 	}
 }
 
-// lostToRestart reports whether the restart cost the request its answer. A
-// gateway error is an answer, so the request went out; a dropped connection
-// counts only if the request was sent, as it can also drop during the TLS
-// handshake. A 500 is Home Assistant refusing to restart.
-func lostToRestart(err error, sent bool) bool {
-	var apiErr *APIError
-	if errors.As(err, &apiErr) {
-		return isGatewayStatus(apiErr.StatusCode)
-	}
-	if !sent {
-		return false
-	}
+func droppedRestartResponse(err error) bool {
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
 		return opErr.Op == "read" && !opErr.Timeout()

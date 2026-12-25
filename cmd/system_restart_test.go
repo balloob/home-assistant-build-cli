@@ -107,8 +107,21 @@ func TestRestartWaitsForTheNewInstance(t *testing.T) {
 	}
 }
 
-func TestRestartNoWait(t *testing.T) {
+func TestRestartNoWaitGatewayError(t *testing.T) {
 	ha := newRestartServer(t, http.StatusBadGateway, "RUNNING")
+	ha.keepsRunning.Store(true)
+	restartNoWait = true
+	var apiErr *client.APIError
+	if err := runSystemRestart(systemRestartCmd, nil); !errors.As(err, &apiErr) || apiErr.Category != "unknown_outcome" || apiErr.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected an unconfirmed restart after 502, got %v", err)
+	}
+	if ha.restarts.Load() != 1 || ha.states.Load() != 0 {
+		t.Fatalf("%d restarts, %d state checks", ha.restarts.Load(), ha.states.Load())
+	}
+}
+
+func TestRestartNoWait(t *testing.T) {
+	ha := newRestartServer(t, http.StatusOK, "RUNNING")
 	restartNoWait = true
 	if err := runSystemRestart(systemRestartCmd, nil); err != nil {
 		t.Fatal(err)

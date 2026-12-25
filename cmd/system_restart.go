@@ -35,7 +35,8 @@ var systemRestartCmd = &cobra.Command{
 
 The command waits for Home Assistant to close its connection, then for it to
 report that it has finished starting. Use --no-wait to return as soon as the
-restart is requested.`,
+restart is requested. If the response is lost, --no-wait reports an unknown
+outcome. Check system health and the logs before trying again.`,
 	RunE: runSystemRestart,
 }
 
@@ -96,9 +97,8 @@ func runSystemRestart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Connected before the restart: it shows that Home Assistant was reachable,
-	// so a gateway error from the restart call comes from the restart, and it
-	// closes when this instance stops, so it cannot pass for the new one.
+	// Wait for this connection to close so the old instance cannot pass
+	// the readiness check.
 	ws, err := getWSClientContext(cmd.Context())
 	if err != nil {
 		return err
