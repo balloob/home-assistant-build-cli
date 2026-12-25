@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/home-assistant/hab/client"
@@ -22,7 +23,11 @@ var entityGetCmd = &cobra.Command{
 	Long: `Get the current state, attributes, and registry data of an entity.
 
 Use --related to show related automations, scripts, scenes, and devices.
-Use --device to include the parent device information.`,
+Use --device to include the parent device information.
+
+Camera entities also include "capabilities": the frontend stream types and
+whether two-way audio is available. It is left out for a camera that is off or
+not loaded.`,
 	Example: `  hab entity get light.kitchen
   hab entity get sensor.temperature -D
   hab entity get light.kitchen -r`,
@@ -44,6 +49,7 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	textMode := getTextMode()
+	isCamera := strings.HasPrefix(entityID, "camera.")
 
 	// Get both clients up-front so we can issue parallel requests.
 	restClient, err := getRESTClient()
@@ -58,6 +64,9 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		noteMissingSection("registry")
 		noteMissingSection("device")
 		noteMissingSection("related")
+		if isCamera {
+			noteMissingSection("capabilities")
+		}
 		state, stateErr := restClient.GetState(entityID)
 		if stateErr != nil {
 			return stateErr
@@ -67,12 +76,15 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	}
 	defer ws.Close()
 
-	// Phase 1: fetch state (REST) and registry (WS) concurrently.
+	// Phase 1: fetch state (REST), registry (WS), and camera capabilities (WS)
+	// concurrently.
 	var (
-		state       map[string]interface{}
-		registry    map[string]interface{}
-		stateErr    error
-		registryErr error
+		state           map[string]interface{}
+		registry        map[string]interface{}
+		capabilities    interface{}
+		stateErr        error
+		registryErr     error
+		capabilitiesErr error
 	)
 
 	var wg sync.WaitGroup
@@ -85,6 +97,13 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 		defer wg.Done()
 		registry, registryErr = ws.EntityRegistryGet(entityID)
 	}()
+	if isCamera {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			capabilities, capabilitiesErr = ws.SendCommand("camera/capabilities", map[string]interface{}{"entity_id": entityID})
+		}()
+	}
 	wg.Wait()
 
 	// A disabled entity has a registry entry but no state; only a 404 may
@@ -92,12 +111,25 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	if stateErr != nil && (!isNotFoundError(stateErr) || registryErr != nil) {
 		return stateErr
 	}
+	// The entity exists. Home Assistant refuses capabilities for a camera that is
+	// off or not loaded.
+	if capabilitiesErr != nil {
+		noteFallback(fmt.Sprintf("camera capabilities unavailable: %v", capabilitiesErr))
+		noteMissingSection("capabilities")
+	}
+	if textMode {
+		joinStreamTypes(capabilities)
+	}
 	if registryErr != nil {
 		// Entity might not be in registry, just return state
-		noteFallback("entity registry unavailable for target; returned REST state only")
+		noteFallback("entity registry unavailable for target; returned state without registry, device, or related data")
 		noteMissingSection("registry")
 		noteMissingSection("device")
 		noteMissingSection("related")
+		// A camera without a unique_id has no registry entry but has capabilities.
+		if capabilities != nil {
+			state["capabilities"] = capabilities
+		}
 		output.PrintOutputWithContext(state, textMode, "", output.EnvelopeContext{Operation: "get", ResourceType: "entity"})
 		return nil
 	}
@@ -155,9 +187,27 @@ func runEntityGet(cmd *cobra.Command, args []string) error {
 	if len(relatedResult) > 0 {
 		result["related"] = relatedResult
 	}
+	if capabilities != nil {
+		result["capabilities"] = capabilities
+	}
 
 	output.PrintOutputWithContext(result, textMode, "", output.EnvelopeContext{Operation: "get", ResourceType: "entity"})
 	return nil
+}
+
+// joinStreamTypes makes frontend_stream_types readable in text output, where the
+// formatter prints a nested list as "...".
+func joinStreamTypes(capabilities interface{}) {
+	fields, _ := capabilities.(map[string]interface{})
+	types, ok := fields["frontend_stream_types"].([]interface{})
+	if !ok {
+		return
+	}
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = fmt.Sprint(t)
+	}
+	fields["frontend_stream_types"] = strings.Join(names, ", ")
 }
 
 // isNotFoundError reports whether err is a NOT_FOUND API error.

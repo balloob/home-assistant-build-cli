@@ -86,6 +86,13 @@ hab person get <person_id> --json
 hab zone list --json
 ```
 
+For `camera.*` entities, `entity get` adds `capabilities`: the
+`frontend_stream_types` and whether `two_way_audio` is available. Home Assistant
+refuses this for a camera that is off or not loaded (for example disabled); the
+command still succeeds and lists `capabilities` in `missing_sections`.
+`two_way_audio: false` can also mean the two-way audio preview feature is off in
+Home Assistant Labs, not only that the camera lacks it.
+
 ## Updating Entities
 
 `entity update` changes entity registry settings. Provide at least one field flag;
