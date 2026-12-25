@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,7 +39,7 @@ type AppResponse struct {
 	TooLarge bool   // the body was larger than MaxAppResponseBytes
 }
 
-// AppWSMessage is one message an app sent over a WebSocket.
+// AppWSMessage is one WebSocket message, sent or received.
 type AppWSMessage struct {
 	Binary bool
 	Data   []byte
@@ -47,7 +48,7 @@ type AppWSMessage struct {
 // AppWSResult is what an app sent before hab stopped listening.
 type AppWSResult struct {
 	Messages    []AppWSMessage
-	StoppedBy   string // "count", "listen_timeout", "too_large" or "closed"
+	StoppedBy   string // "count", "until", "listen_timeout", "too_large" or "closed"
 	CloseCode   int    // set when the app closed the connection with a close frame
 	CloseReason string
 }
@@ -197,10 +198,11 @@ func (a *AppIngress) interruptedSend(err error, message string) *APIError {
 	}
 }
 
-// WebSocket connects to a WebSocket of the app, sends each message as a text
-// frame, then collects what the app sends until it has count messages (0 for
-// no limit), listen elapses, or the app closes the connection.
-func (a *AppIngress) WebSocket(path string, header http.Header, send []string, count int, listen time.Duration) (*AppWSResult, error) {
+// WebSocket connects to a WebSocket of the app, sends each message in order,
+// then collects what the app sends until it has count messages (0 for no
+// limit), a message matches until (nil for no pattern), listen elapses, or the
+// app closes the connection.
+func (a *AppIngress) WebSocket(path string, header http.Header, send []AppWSMessage, count int, until *regexp.Regexp, listen time.Duration) (*AppWSResult, error) {
 	wsURL := a.URL + strings.TrimPrefix(path, "/")
 	if rest, ok := strings.CutPrefix(wsURL, "http"); ok {
 		wsURL = "ws" + rest // http→ws, https→wss
@@ -227,7 +229,11 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 	}
 
 	for i, message := range send {
-		if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
+		kind := websocket.TextMessage
+		if message.Binary {
+			kind = websocket.BinaryMessage
+		}
+		if err := conn.WriteMessage(kind, message.Data); err != nil {
 			failure := a.interruptedSend(err, fmt.Sprintf("Could not finish sending message %d of %d. Check the app's state before retrying.", i+1, len(send)))
 			failure.Details["cause"] = err.Error()
 			return nil, failure
@@ -263,6 +269,12 @@ func (a *AppIngress) WebSocket(path string, header http.Header, send []string, c
 		}
 		remaining -= len(data)
 		result.Messages = append(result.Messages, AppWSMessage{Binary: kind == websocket.BinaryMessage, Data: data})
+		// shortcut: each message is matched alone, so a match split across two
+		// messages is missed; match a sliding window if that becomes a problem.
+		if until != nil && until.Match(data) {
+			result.StoppedBy = "until"
+			break
+		}
 	}
 	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
 	return result, nil
