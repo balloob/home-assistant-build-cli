@@ -38,6 +38,10 @@ hab thread list --json
 hab marketplace list --installed --json
 ```
 
+## Restarting
+
+`hab system restart --force --json` returns once Home Assistant is running again, waiting up to `--timeout` (default 5m), so no wait loop is needed after it. `--no-wait` returns as soon as the restart is requested. If the response is lost or the proxy returns 502, 503 or 504, `--no-wait` reports `unknown_outcome`. Home Assistant may still restart. Check `hab system health --json` and the logs, and do not restart again. A warning about recovery mode means Home Assistant came back without your configuration.
+
 ## Verification Commands
 
 ```bash

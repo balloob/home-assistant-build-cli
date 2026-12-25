@@ -34,7 +34,17 @@ func (c *RestClient) transferRequest(ctx context.Context, method, endpoint strin
 	transport.TLSClientConfig = tlsConfig(c.VerifySSL)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: c.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	var resp *http.Response
+	err = retryGateway(ctx, func() (int, error) {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		resp, err = client.Do(req)
+		if err != nil || method != http.MethodGet {
+			return 0, err
+		}
+		return resp.StatusCode, nil
+	})
 	if err != nil {
 		// URL errors can contain the backup decryption password.
 		var urlErr *url.Error

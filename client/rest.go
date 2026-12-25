@@ -1,12 +1,18 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -111,27 +117,25 @@ func (c *RestClient) request(method, endpoint string, body interface{}) (interfa
 		"url":    c.BaseURL + url,
 	}).Debug("REST request")
 
-	var resp *resty.Response
-	var err error
-
-	switch method {
-	case "GET":
-		resp, err = req.Get(url)
-	case "POST":
-		resp, err = req.Post(url)
-	case "PUT":
-		resp, err = req.Put(url)
-	case "DELETE":
-		resp, err = req.Delete(url)
-	default:
-		return nil, fmt.Errorf("unsupported method: %s", method)
-	}
-
+	resp, err := c.execute(req, method, url)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 
 	return c.handleResponse(resp)
+}
+
+// execute sends req, retrying a GET while a proxy answers for a Home Assistant
+// that is down. Other methods may change something, so they are sent once.
+func (c *RestClient) execute(req *resty.Request, method, url string) (resp *resty.Response, err error) {
+	err = retryGateway(req.Context(), func() (int, error) {
+		resp, err = req.Execute(method, url)
+		if err != nil || method != http.MethodGet {
+			return 0, err
+		}
+		return resp.StatusCode(), nil
+	})
+	return resp, err
 }
 
 func (c *RestClient) handleResponse(resp *resty.Response) (interface{}, error) {
@@ -338,10 +342,51 @@ func (c *RestClient) CheckConfig() (map[string]interface{}, error) {
 	return c.postMap("config/core/check_config", nil)
 }
 
-// Restart restarts Home Assistant
+// Home Assistant can stop before it answers. The caller must verify an
+// unconfirmed restart before reporting success.
 func (c *RestClient) Restart() error {
-	_, err := c.Post("services/homeassistant/restart", nil)
+	var sent atomic.Bool
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+	})
+	_, err := c.RequestContext(ctx, http.MethodPost, "services/homeassistant/restart", nil)
+	if err == nil {
+		return nil
+	}
+	var apiErr *APIError
+	var netErr net.Error
+	switch {
+	case errors.As(err, &apiErr) && isGatewayStatus(apiErr.StatusCode):
+		unconfirmed := RestartUnconfirmed(apiErr.Code, fmt.Sprintf("Gateway returned HTTP %d. Home Assistant may still restart.", apiErr.StatusCode))
+		unconfirmed.StatusCode = apiErr.StatusCode
+		return unconfirmed
+	case sent.Load() && droppedRestartResponse(err):
+		return RestartUnconfirmed(ErrCodeConnectionError, "The connection closed before Home Assistant confirmed the restart.")
+	case sent.Load() && errors.As(err, &netErr) && netErr.Timeout():
+		return RestartUnconfirmed(ErrCodeTimeout, "The restart request was sent, but Home Assistant did not answer in time. It may still restart.")
+	}
 	return err
+}
+
+// RestartUnconfirmed reports a restart that was requested but not seen to
+// happen. It is not retryable: a retry could restart Home Assistant twice.
+func RestartUnconfirmed(code, message string) *APIError {
+	return &APIError{
+		Code:              code,
+		Message:           message,
+		Category:          "unknown_outcome",
+		Details:           map[string]any{"retryable": false},
+		SuggestedFix:      "Do not restart again. Check 'hab system health --json' until it answers, then the Home Assistant logs.",
+		SuggestedCommands: []string{"hab system health --json", "hab system logs"},
+	}
+}
+
+func droppedRestartResponse(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Op == "read" && !opErr.Timeout()
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // GetErrorLog returns the HA system error log.

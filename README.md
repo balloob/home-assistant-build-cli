@@ -829,7 +829,13 @@ hab system updates
 # Preview or execute a restart
 hab system restart --plan --json
 hab system restart --force
+hab system restart --force --no-wait
+hab system restart --force --timeout 10m
 ```
+
+`system restart` returns once Home Assistant has finished starting again, waiting up to 5 minutes (`--timeout`). Use `--no-wait` to return as soon as the restart is requested. If the proxy returns 502, 503 or 504 or the connection drops after the request, `hab` waits for the restart. With `--no-wait`, it reports `unknown_outcome` instead. If the wait times out, check `hab system health` instead of restarting again. A restart into recovery mode succeeds with a warning.
+
+GET requests to Home Assistant and connections to its WebSocket API are retried a few times on 502, 503 and 504, which reverse proxies return while Home Assistant is down or starting. Requests that change something are sent once. Requests to an ESPHome dashboard or to an app's own API are not retried.
 
 ### Update and version
 

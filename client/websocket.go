@@ -31,6 +31,7 @@ type WebSocketClient struct {
 	subscriptions map[int]func(map[string]interface{})
 	subsMu        sync.RWMutex
 	done          chan struct{}
+	disconnected  chan struct{} // closed when the receive loop ends
 	authenticated bool
 }
 
@@ -87,7 +88,21 @@ func (c *WebSocketClient) connectTimeout(ctx context.Context, err error) error {
 }
 
 // ConnectContext bounds dialing and authentication, including a silent peer.
-func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
+// A handshake that a proxy rejects with 502, 503 or 504 is tried again; no
+// command has been sent at that point.
+func (c *WebSocketClient) ConnectContext(ctx context.Context) error {
+	return retryGateway(ctx, func() (int, error) {
+		err := c.ConnectOnce(ctx)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			return apiErr.StatusCode, err
+		}
+		return 0, err
+	})
+}
+
+// ConnectOnce is ConnectContext without the retries, for callers that poll.
+func (c *WebSocketClient) ConnectOnce(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil && ctx.Err() != nil {
 			err = ctx.Err()
@@ -204,6 +219,7 @@ func (c *WebSocketClient) ConnectContext(ctx context.Context) (err error) {
 	c.CoreVersion = msg.HAVersion
 	c.authenticated = true
 	c.done = make(chan struct{})
+	c.disconnected = make(chan struct{})
 
 	// Start receive loop
 	go c.receiveLoop()
@@ -259,7 +275,13 @@ func (c *WebSocketClient) readMessage() (*WSMessage, error) {
 	return &msg.WSMessage, nil
 }
 
+// Disconnected is closed once a connected client loses or closes its connection.
+func (c *WebSocketClient) Disconnected() <-chan struct{} {
+	return c.disconnected
+}
+
 func (c *WebSocketClient) receiveLoop() {
+	defer close(c.disconnected)
 	for {
 		select {
 		case <-c.done:
