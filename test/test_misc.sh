@@ -41,6 +41,23 @@ run_misc_tests() {
         fail "action list: $OUTPUT"
     fi
 
+    # Test: action list --entity (only what applies to it; Home Assistant 2025.12+)
+    log_test "action list --entity"
+    helper_id=$(run_hab helper input-boolean create "Action Filter Test" | jq -r '.data.id // empty')
+    OUTPUT=$(run_hab action list --entity "input_boolean.$helper_id")
+    if echo "$OUTPUT" | jq -e '[.data[].action] | contains(["input_boolean.toggle", "homeassistant.turn_on"]) and (any(. == "homeassistant.restart") | not)' > /dev/null 2>&1; then
+        pass "action list --entity"
+    else
+        fail "action list --entity: $OUTPUT"
+    fi
+    OUTPUT=$(run_hab action list --entity input_boolean.missing_action_filter)
+    if echo "$OUTPUT" | jq -e '.error.code == "NOT_FOUND"' > /dev/null 2>&1; then
+        pass "action list --entity (missing entity)"
+    else
+        fail "action list --entity (missing entity): $OUTPUT"
+    fi
+    run_hab helper input-boolean delete "$helper_id" > /dev/null
+
     # Test: action docs (using homeassistant.turn_on as a common action)
     log_test "action docs"
     OUTPUT=$(run_hab action docs homeassistant.turn_on)
