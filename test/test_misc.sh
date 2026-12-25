@@ -910,6 +910,40 @@ run_app_tests() {
     else fail "app request without Supervisor: $OUTPUT"; fi
 }
 
+run_ws_tests() {
+    log_section "WebSocket Passthrough"
+    do_auth_login
+    local result area_id
+
+    result=$(run_hab ws call get_config)
+    if echo "$result" | jq -e '.success and .data.version != null' >/dev/null; then pass "ws call"; else fail "ws call: $result"; fi
+    result=$(run_hab_text ws call get_config || true)
+    if echo "$result" | jq -e '.components | length > 0' >/dev/null; then pass "ws call text output is the result as JSON"; else fail "ws call text: $result"; fi
+
+    result=$(run_hab ws call ping)
+    if echo "$result" | jq -e '.success and .data == null' >/dev/null; then pass "ws call ping"; else fail "ws call ping: $result"; fi
+
+    result=$(run_hab ws call config/area_registry/create --data '{"name":"ws call test"}' --plan)
+    if echo "$result" | jq -e '.success and .data.mode == "plan"' >/dev/null; then pass "ws call preview"; else fail "ws call preview: $result"; fi
+    result=$(run_hab ws call config/area_registry/list)
+    if echo "$result" | jq -e '.success and ([.data[] | select(.name == "ws call test")] | length) == 0' >/dev/null; then pass "ws call preview changes nothing"; else fail "ws call preview changed: $result"; fi
+
+    result=$(echo '{"name":"ws call test"}' | run_hab ws call config/area_registry/create --file -)
+    area_id=$(echo "$result" | jq -r '.data.area_id // empty')
+    if [ -n "$area_id" ]; then
+        pass "ws call with a payload from stdin"
+        result=$(run_hab ws call config/area_registry/delete --data "$(jq -n --arg id "$area_id" '{area_id:$id}')")
+        if echo "$result" | jq -e '.success' >/dev/null; then pass "ws call with a payload"; else fail "ws call delete: $result"; fi
+    else fail "ws call create: $result"; fi
+
+    result=$(run_hab ws call hab_test/missing)
+    if echo "$result" | jq -e '.success == false and .error.code == "unknown_command"' >/dev/null; then pass "ws call unknown command"; else fail "ws call unknown command: $result"; fi
+    result=$(run_hab ws call config/area_registry/create)
+    if echo "$result" | jq -e '.success == false and .error.code == "invalid_format"' >/dev/null; then pass "ws call missing field"; else fail "ws call missing field: $result"; fi
+    result=$(run_hab ws call subscribe_events --timeout 10s)
+    if echo "$result" | jq -e '.success and .data == null' >/dev/null; then pass "ws call subscription returns the first result"; else fail "ws call subscription: $result"; fi
+}
+
 run_management_tests() {
     log_section "Instance Management"
     do_auth_login
@@ -1047,6 +1081,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     run_repairs_tests
     run_marketplace_tests
     run_app_tests
+    run_ws_tests
     run_management_tests
     print_summary "Miscellaneous Tests"
     exit $?

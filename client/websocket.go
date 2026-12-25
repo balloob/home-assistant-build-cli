@@ -395,7 +395,7 @@ func (c *WebSocketClient) sendCommandContext(ctx context.Context, cmdType string
 		if resp == nil {
 			return nil, &APIError{Code: ErrCodeConnectionError, Message: "connection closed", Category: "connection", Retryable: true, Transport: "websocket", SuggestedFix: "Reconnect and retry the command."}
 		}
-		if !resp.Success {
+		if !resp.Success && resp.Type != "pong" {
 			return nil, wsResponseError(resp)
 		}
 		raw, ok := resp.Result.(json.RawMessage)

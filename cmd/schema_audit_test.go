@@ -168,6 +168,7 @@ func reviewedEffect(t *testing.T, path, name string) string {
 		"hab user password":                   "destructive",
 		"hab user update":                     "write",
 		"hab user username":                   "write",
+		"hab ws call":                         "destructive",
 	}
 	if effect, ok := management[path]; ok {
 		return effect

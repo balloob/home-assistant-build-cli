@@ -6,6 +6,17 @@ Commands accept exact IDs from discovery results. Settings use `--data` (JSON or
 
 Mutations support `--plan` and `--dry-run`. These previews validate local input only. They do not contact the server or predict a configuration diff. One exception: `integration delete --plan` makes read-only calls to report its `impact`. It lists the entities the entry owns and the devices that belong to no other entry, which the delete removes. It also lists, when no other enabled entry of its domain remains (ignored and disabled entries do not count), the loaded integrations whose manifest lists the domain under `dependencies` (those break). `after_dependencies` only orders setup and is not reported. If the server cannot be read, the plan still succeeds with `impact.status` set to `not_determined`. Destructive commands require confirmation; use `--force` for unattended execution. Use `--timeout 10m` for long Supervisor operations. A timeout can leave a mutation running. Inspect its result before retrying.
 
+## Raw WebSocket commands
+
+`hab ws call <type>` sends one WebSocket command and prints its result. Use it only when no dedicated command exists, for example to read what the ZHA, Z-Wave JS or Matter panels show.
+
+```bash
+hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
+hab ws call zha/devices --json
+```
+
+A command can change state or delete data, and `ws call` does not ask for confirmation, because Home Assistant does not mark which commands write. Preview with `--plan`, which hides the payload. Send fields without `type` and `id`; short IDs are not expanded. A subscription command returns only its first result, and events are not collected. The command is never retried, so after a timeout or a lost connection, check the state before sending it again.
+
 ## Integration and repair flows
 
 ```bash

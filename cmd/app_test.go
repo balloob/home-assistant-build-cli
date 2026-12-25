@@ -17,6 +17,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// noReply as the result makes appTestServer read the command and never answer it.
+type noReply struct{}
+
 func appTestServer(t *testing.T, result any, failure map[string]any) (<-chan map[string]any, *atomic.Int32) {
 	t.Helper()
 	requests := make(chan map[string]any, 1)
@@ -62,6 +65,10 @@ func appTestServer(t *testing.T, result any, failure map[string]any) (<-chan map
 			return
 		}
 		requests <- message
+		if _, ok := result.(noReply); ok {
+			_, _, _ = conn.ReadMessage() // Wait until the client gives up and closes.
+			return
+		}
 		response := map[string]any{"id": message["id"], "type": "result", "success": failure == nil, "result": result}
 		if failure != nil {
 			response["error"] = failure
