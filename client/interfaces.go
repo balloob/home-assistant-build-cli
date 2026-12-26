@@ -312,4 +312,8 @@ type RestAPI interface {
 	ConfigFlowCreate(handler string) (map[string]interface{}, error)
 	ConfigFlowStep(flowID string, data map[string]interface{}) (map[string]interface{}, error)
 	ConfigEntryDelete(entryID string) error
+	// Options flow of an existing config entry (start, step, abort)
+	ConfigEntryOptionsFlowStart(entryID string) (map[string]interface{}, error)
+	ConfigEntryOptionsFlowStep(flowID string, data map[string]interface{}) (map[string]interface{}, error)
+	ConfigEntryOptionsFlowAbort(flowID string) error
 }

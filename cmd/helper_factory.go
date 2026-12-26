@@ -49,6 +49,10 @@ type HelperDef struct {
 	SetupFlags    func(cmd *cobra.Command)
 	RunCreate     func(cmd *cobra.Command, args []string) error
 	RequiredFlags []string // Flag names to mark as required
+
+	// ExtraCommands registers further subcommands under the helper's parent
+	// (a group's update command). It owns its flags and annotations.
+	ExtraCommands func(parentCmd *cobra.Command)
 }
 
 // helperTypeRegistry collects every HelperDef registered via registerHelperType.
@@ -138,6 +142,10 @@ func registerHelperType(def HelperDef) {
 		}
 		registerMutationPlanFlags(createCmd, &plan, &dryRun)
 		parentCmd.AddCommand(createCmd)
+	}
+
+	if def.ExtraCommands != nil {
+		def.ExtraCommands(parentCmd)
 	}
 }
 

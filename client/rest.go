@@ -485,6 +485,26 @@ func (c *RestClient) ConfigFlowStep(flowID string, data map[string]interface{}) 
 	return c.postMap("config/config_entries/flow/"+flowID, data)
 }
 
+// ConfigEntryOptionsFlowStart starts the options flow of an existing config
+// entry. The handler is the entry ID; the reply is the first step.
+func (c *RestClient) ConfigEntryOptionsFlowStart(entryID string) (map[string]interface{}, error) {
+	return c.postMap("config/config_entries/options/flow", map[string]interface{}{
+		"handler": entryID,
+	})
+}
+
+// ConfigEntryOptionsFlowStep submits the fields of the current options-flow
+// step. The server accepts form fields only: a repeated handler is rejected.
+func (c *RestClient) ConfigEntryOptionsFlowStep(flowID string, data map[string]interface{}) (map[string]interface{}, error) {
+	return c.postMap("config/config_entries/options/flow/"+flowID, data)
+}
+
+// ConfigEntryOptionsFlowAbort abandons an options flow that will not be finished.
+func (c *RestClient) ConfigEntryOptionsFlowAbort(flowID string) error {
+	_, err := c.Delete("config/config_entries/options/flow/" + flowID)
+	return err
+}
+
 // ConfigEntryDelete deletes a config entry by ID
 func (c *RestClient) ConfigEntryDelete(entryID string) error {
 	_, err := c.Delete("config/config_entries/entry/" + entryID)

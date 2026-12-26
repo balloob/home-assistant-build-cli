@@ -378,6 +378,16 @@ run_helpers_tests() {
             GROUP_ENTRY_ID=$(echo "$OUTPUT" | jq -r '.data.entry_id // empty')
             pass "helper group create (entry_id: $GROUP_ENTRY_ID)"
 
+            log_test "helper group update (members change, entity id survives)"
+            sleep 1
+            OUTPUT=$(run_hab helper group update sensor.test_sensor_group --members "$GROUP_SENSOR1_ENTITY")
+            if echo "$OUTPUT" | jq -e '.success == true and .data.saved == true and .data.verified == true and .data.members_after == ["'"$GROUP_SENSOR1_ENTITY"'"]' > /dev/null 2>&1 \
+                && run_hab entity get sensor.test_sensor_group --json | jq -e '.success == true' > /dev/null 2>&1; then
+                pass "helper group update"
+            else
+                fail "helper group update: $OUTPUT"
+            fi
+
             log_test "helper group delete"
             OUTPUT=$(run_hab helper group delete "$GROUP_ENTRY_ID")
             if echo "$OUTPUT" | jq -e '.success == true' > /dev/null 2>&1; then

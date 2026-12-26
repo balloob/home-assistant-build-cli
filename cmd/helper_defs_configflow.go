@@ -450,7 +450,7 @@ func registerGroup() {
 		CommandName:     "group",
 		DisplayName:     "group",
 		Short:           "Manage group helpers",
-		Long:            "Create, list, and delete group helpers.",
+		Long:            "Create, update, list, and delete group helpers.",
 		Category:        HelperCategoryConfigFlow,
 		TypeDescription: "A group of entities that can be controlled together (config flow)",
 		CreateParams:    []string{"name (required)", "type (light/switch/binary_sensor/button/cover/fan/lock/media_player/notify/sensor/event/valve)", "entities (required, array)", "all (true/false, for binary_sensor/light/switch)", "hide-members (true/false)"},
@@ -471,6 +471,7 @@ For sensor groups, use --sensor-type to specify aggregation: last, max, mean, me
 			cmd.Flags().StringVar(&sensorType, "sensor-type", "mean", "Sensor aggregation type: last, max, mean, median, min, product, range, stdev, sum")
 		},
 		RequiredFlags: []string{"entities"},
+		ExtraCommands: registerHelperGroupUpdate,
 		RunCreate: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			textMode := getTextMode()
