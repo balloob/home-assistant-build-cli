@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `hab helper group update` changes a group helper's member list through the group integration's options flow, so the entity ID and config entry survive (`--members`, `--add`, `--remove`, `--plan`; saved and verified are reported separately).
+- `hab backup create --full` includes every add-on and every folder; `--addons` and `--folders` name specific ones. Without a scope flag the backup holds the configuration only, as before.
+- `hab backup get` reports `app_count`, `folder_count` and `type` next to the add-on and folder lists.
+
+### Changed
+
+- `hab helper delete` accepts every config-entry helper (thermostat, switch as X, ...) whatever the entity's domain, and refuses an entity whose config entry is not a helper, naming its integration. The typed helper deletes get the same check.
+
+### Bug fixes
+
+- `hab integration options` flows (start/step/get/abort) can be driven against a config entry by ID; `hab helper group update` builds on them.
+
 ## [1.9.0] - 2026-11-22
 
 ### App management

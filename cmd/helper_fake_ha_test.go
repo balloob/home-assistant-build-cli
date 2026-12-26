@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/gorilla/websocket"
@@ -55,6 +56,27 @@ func fakeHA(t *testing.T, ws func(conn *websocket.Conn, msg map[string]any), res
 	previous := getAuthManager()
 	cachedAuthMgr = auth.NewManager(t.TempDir())
 	t.Cleanup(func() { cachedAuthMgr = previous })
+}
+
+// executeRoot runs a command by its full path the way the CLI does. Executing
+// a subcommand object directly re-routes to rootCmd anyway, so go there on
+// purpose; the root's pre-run skips its update check for non-interactive
+// output, and the default commands cobra adds on first execution are removed
+// again so other tests see the tree they expect.
+func executeRoot(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	before := rootCmd.Commands()
+	t.Cleanup(func() {
+		for _, added := range rootCmd.Commands() {
+			if !slices.Contains(before, added) {
+				rootCmd.RemoveCommand(added)
+			}
+		}
+		commandStarted = false
+		rootCmd.SetArgs(nil)
+	})
+	commandStarted = false
+	return executeAppTest(t, rootCmd, args...)
 }
 
 // wsResult answers one WebSocket command with a successful result payload.
