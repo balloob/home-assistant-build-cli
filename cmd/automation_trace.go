@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"fmt"
+
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -68,8 +71,34 @@ func runAutomationTrace(cmd *cobra.Command, args []string) error {
 	}
 
 	if automationTraceRunID == "" {
+		// An empty list reads as "never ran", but it is also what trace/list
+		// answers for an id that is not an automation at all: the resolver
+		// passes an unknown entity ID through as a config ID. Tell the two
+		// apart the way 'hab automation get' does.
+		if isEmptyResult(result) {
+			if _, err := rest.GetState(automationID); err != nil {
+				return &client.APIError{
+					Code:         client.ErrCodeNotFound,
+					Message:      fmt.Sprintf("No automation %s: there is none, or it is disabled and has no state.", automationID),
+					Category:     "not_found",
+					LikelyCause:  "The ID is not an automation entity ID or ID on this instance.",
+					SuggestedFix: "Run 'hab automation list' and use an entity ID or ID from it.",
+				}
+			}
+		}
 		result = annotateIDResult(result, "", "run_id")
 	}
 	output.PrintOutputWithContext(result, textMode, "", output.EnvelopeContext{Operation: "trace", ResourceType: "automation"})
 	return nil
+}
+
+// isEmptyResult reports a reply that carries no items (null or an empty list).
+func isEmptyResult(result interface{}) bool {
+	switch value := result.(type) {
+	case nil:
+		return true
+	case []interface{}:
+		return len(value) == 0
+	}
+	return false
 }
