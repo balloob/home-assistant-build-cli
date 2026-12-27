@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
@@ -17,14 +18,18 @@ var (
 	backupRestoreForce         bool
 	backupRestorePlan          bool
 	backupRestoreDryRun        bool
+	backupRestoreTimeout       time.Duration
 )
 
 var backupRestoreCmd = &cobra.Command{
 	Use:   "restore <backup_id>",
 	Short: "Restore a backup",
-	Long:  `Restore a backup by ID using a specific backup agent.`,
-	Args:  cobra.ExactArgs(1),
-	RunE:  runBackupRestore,
+	Long: `Restore a backup by ID using a specific backup agent.
+
+The request may run until the restore is finished; the command waits up to
+--timeout (default 30m).`,
+	Args: cobra.ExactArgs(1),
+	RunE: runBackupRestore,
 }
 
 func init() {
@@ -38,6 +43,7 @@ func init() {
 	backupRestoreCmd.Flags().BoolVar(&backupRestoreHomeAssistant, "restore-homeassistant", false, "Restore Home Assistant core data")
 	backupRestoreCmd.Flags().BoolVarP(&backupRestoreForce, "force", "f", false, "Skip confirmation")
 	backupRestoreCmd.MarkFlagRequired("agent")
+	backupRestoreCmd.Flags().DurationVar(&backupRestoreTimeout, "timeout", longBackupTimeout, "Maximum time to wait for the restore to finish")
 	registerMutationPlanFlags(backupRestoreCmd, &backupRestorePlan, &backupRestoreDryRun)
 	mergeSchemaAnnotation(backupRestoreCmd, SchemaAnnotation{
 		SideEffect:   "destructive",
@@ -108,10 +114,14 @@ func runBackupRestore(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer ws.Close()
+	if backupRestoreTimeout <= 0 {
+		return fmt.Errorf("--timeout must be positive")
+	}
+	setWSTimeout(ws, backupRestoreTimeout)
 
 	result, err := ws.BackupRestore(params)
 	if err != nil {
-		return err
+		return backupStillRunningError(err, "restore")
 	}
 
 	output.PrintSuccessWithContext(result, textMode, fmt.Sprintf("Backup restore started for '%s'.", backupID), output.EnvelopeContext{Operation: "restore", ResourceType: "backup"})

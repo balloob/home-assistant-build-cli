@@ -1,12 +1,14 @@
 package cmd
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gorilla/websocket"
+	"github.com/home-assistant/hab/client"
 )
 
 type fakeBackupAgents struct {
@@ -97,6 +99,7 @@ func TestBackupGenerateParams(t *testing.T) {
 func TestBackupCreateScopeReachesTheServer(t *testing.T) {
 	var mu sync.Mutex
 	var generated []map[string]any
+	background := false
 	fakeHA(t, func(conn *websocket.Conn, msg map[string]any) {
 		switch msg["type"] {
 		case "backup/agents/info":
@@ -105,6 +108,10 @@ func TestBackupCreateScopeReachesTheServer(t *testing.T) {
 			mu.Lock()
 			generated = append(generated, msg)
 			mu.Unlock()
+			if background {
+				wsResult(conn, msg, map[string]any{"backup_job_id": "job-1"})
+				return
+			}
 			wsResult(conn, msg, map[string]any{"backup_id": "abc", "addons": []any{}})
 		default:
 			wsResult(conn, msg, map[string]any{})
@@ -163,6 +170,22 @@ func TestBackupCreateScopeReachesTheServer(t *testing.T) {
 		}
 	}
 
+	// Current Home Assistant answers with a job ID and writes the backup in the background.
+	background = true
+	reset()
+	out, err = executeRoot(t, "backup", "create", "--full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := jsonOutput(t, out)
+	if message, _ := envelope["message"].(string); !strings.Contains(message, "being written in the background (job job-1)") {
+		t.Fatalf("message = %v", envelope["message"])
+	}
+	if next, _ := envelope["next_suggested_commands"].([]any); len(next) != 1 || next[0] != "hab backup list --json" {
+		t.Fatalf("next_suggested_commands = %v", next)
+	}
+	background = false
+
 	// Contradictory flags never reach the server.
 	reset()
 	before = len(sent())
@@ -171,5 +194,42 @@ func TestBackupCreateScopeReachesTheServer(t *testing.T) {
 	}
 	if len(sent()) != before {
 		t.Fatal("a refused create must not reach the server")
+	}
+}
+
+// backup/generate is one request Home Assistant answers when the backup is
+// done. With the client's 30 s default every real backup was reported as
+// timed out; the command now waits, and a backup that outlives the wait is an
+// unknown outcome, not a failure.
+func TestBackupCreateWaitsForTheBackup(t *testing.T) {
+	// Flag values persist on the package-level command across tests.
+	backupCreateAgents, backupCreateFull, backupCreateAddons, backupCreateFolders = nil, false, nil, nil
+	backupCreatePlan, backupCreateDryRun = false, false
+	if def := backupCreateCmd.Flags().Lookup("timeout").DefValue; def != "30m0s" {
+		t.Fatalf("--timeout default = %s, want 30m0s", def)
+	}
+	fakeHA(t, func(conn *websocket.Conn, msg map[string]any) {
+		switch msg["type"] {
+		case "backup/agents/info":
+			wsResult(conn, msg, map[string]any{"agents": []any{map[string]any{"agent_id": "hassio.local"}}})
+		case "backup/generate":
+			// Never answered: the backup is still running.
+		default:
+			wsResult(conn, msg, map[string]any{})
+		}
+	}, nil)
+
+	_, err := executeRoot(t, "backup", "create", "--timeout", "1s")
+	if err == nil {
+		t.Fatal("a backup that outlives --timeout must be reported")
+	}
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != client.ErrCodeTimeout || apiErr.Category != "unknown_outcome" {
+		t.Fatalf("err = %v, want TIMEOUT / unknown_outcome", err)
+	}
+
+	_, err = executeRoot(t, "backup", "create", "--timeout", "0s")
+	if err == nil || !strings.Contains(err.Error(), "--timeout must be positive") {
+		t.Fatalf("err = %v, want the --timeout check", err)
 	}
 }

@@ -3,7 +3,9 @@ package cmd
 import (
 	"fmt"
 	"slices"
+	"time"
 
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -15,7 +17,15 @@ var (
 	backupCreateFolders []string
 	backupCreatePlan    bool
 	backupCreateDryRun  bool
+	// backupCreateTimeout bounds the wait for backup/generate. Current Home
+	// Assistant versions answer at once with a job ID; older ones answered only
+	// when the backup was finished.
+	backupCreateTimeout time.Duration
 )
+
+// longBackupTimeout is the default wait for a backup or restore whose request
+// runs to completion, as older Home Assistant versions did.
+const longBackupTimeout = 30 * time.Minute
 
 var backupCreateCmd = &cobra.Command{
 	Use:   "create [name]",
@@ -29,8 +39,13 @@ add-ons or folders to include next to the configuration instead; folders are
 share, addons/local, ssl and media.
 
 The backup is stored in the local backup agent unless --agent is given.
+Current Home Assistant versions start the backup as a background job and answer
+at once with a backup_job_id; 'hab backup list --json' shows the backup once it
+is written. Older versions answered only when the backup was finished, so the
+command waits up to --timeout (default 30m); a backup that outlives it is
+reported as still running, not failed.
 Run 'hab backup agents' to list the available agent IDs, and 'hab backup get' to
-check afterwards what a backup holds.`,
+check what a backup holds.`,
 	Example: `  hab backup create
   hab backup create "before upgrade" --full
   hab backup create "mosquitto only" --addons core_mosquitto
@@ -45,6 +60,7 @@ func init() {
 	backupCreateCmd.Flags().BoolVar(&backupCreateFull, "full", false, "Include every add-on and every folder, not only the Home Assistant configuration")
 	backupCreateCmd.Flags().StringSliceVar(&backupCreateAddons, "addons", nil, "Add-on slugs to include next to the configuration (comma separated)")
 	backupCreateCmd.Flags().StringSliceVar(&backupCreateFolders, "folders", nil, "Folders to include next to the configuration: share, addons/local, ssl, media")
+	backupCreateCmd.Flags().DurationVar(&backupCreateTimeout, "timeout", longBackupTimeout, "Maximum time to wait for the backup to finish")
 	registerMutationPlanFlags(backupCreateCmd, &backupCreatePlan, &backupCreateDryRun)
 	mergeSchemaAnnotation(backupCreateCmd, SchemaAnnotation{
 		SideEffect:   "write",
@@ -119,6 +135,10 @@ func runBackupCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer ws.Close()
+	if backupCreateTimeout <= 0 {
+		return fmt.Errorf("--timeout must be positive")
+	}
+	setWSTimeout(ws, backupCreateTimeout)
 
 	agentIDs := backupCreateAgents
 	if len(agentIDs) == 0 {
@@ -165,24 +185,57 @@ func runBackupCreate(cmd *cobra.Command, args []string) error {
 
 	result, err := ws.BackupGenerate(params)
 	if err != nil {
-		return err
+		return backupStillRunningError(err, "backup")
 	}
 
 	scope := backupScope(params)
-	message := "Configuration backup creation initiated."
+	what := "Configuration backup"
 	if backupCreateFull {
-		message = "Full backup (configuration, all add-ons, all folders) creation initiated."
+		what = "Full backup (configuration, all add-ons, all folders)"
 	} else if len(backupCreateAddons) > 0 || len(backupCreateFolders) > 0 {
-		message = fmt.Sprintf("Partial backup creation initiated (%d add-ons, %d folders).", len(backupCreateAddons), len(backupCreateFolders))
+		what = fmt.Sprintf("Partial backup (%d add-ons, %d folders)", len(backupCreateAddons), len(backupCreateFolders))
 	}
 	if name != "" {
-		message = fmt.Sprintf("'%s': %s", name, message)
+		what = fmt.Sprintf("'%s': %s", name, what)
 	}
 	// The reply is Home Assistant's backup metadata; the requested scope rides
 	// along so a reader can compare the two with 'hab backup get'.
 	result["requested"] = scope
-	output.PrintSuccessWithContext(result, textMode, message, output.EnvelopeContext{Operation: "create", ResourceType: "backup", VerificationCommands: []string{"hab backup get <backup_id>"}})
+	next := []string{"hab backup get <backup_id>"}
+	message := fmt.Sprintf("%s created.", what)
+	if jobID, ok := result["backup_job_id"].(string); ok && jobID != "" {
+		// The backup is written in the background; the reply only names the job.
+		message = fmt.Sprintf("%s is being written in the background (job %s).", what, jobID)
+		next = []string{"hab backup list --json"}
+	}
+	output.PrintSuccessWithContext(result, textMode, message, output.EnvelopeContext{Operation: "create", ResourceType: "backup", NextSuggestedCommands: next})
 	return nil
+}
+
+// setWSTimeout raises one command's wait for a request that runs long. The
+// client is held through its interface, so the concrete type is asserted; a
+// stand-in without the field keeps its own timing.
+func setWSTimeout(ws client.WebSocketAPI, timeout time.Duration) {
+	if concrete, ok := ws.(*client.WebSocketClient); ok {
+		concrete.Timeout = timeout
+	}
+}
+
+// backupStillRunningError turns a timed-out backup or restore into an
+// unknown-outcome error: Home Assistant keeps working after the client gives
+// up, so the resource must be inspected rather than the call retried.
+func backupStillRunningError(err error, noun string) error {
+	code, _, _ := classifyError(err)
+	if code != client.ErrCodeTimeout {
+		return err
+	}
+	return &client.APIError{
+		Code:         code,
+		Category:     "unknown_outcome",
+		Message:      fmt.Sprintf("The %s did not finish within --timeout. Home Assistant may still be working on it; inspect before retrying.", noun),
+		Details:      map[string]any{"retryable": false, "cause": "timeout"},
+		SuggestedFix: "Wait, then check the result; raise --timeout for a larger instance.",
+	}
 }
 
 // findLocalBackupAgent returns the ID of the agent that stores backups on the
