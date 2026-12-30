@@ -43,7 +43,7 @@ func init() {
 // registerMCPFlags adds the flags every mcp command takes.
 func registerMCPFlags(cmd *cobra.Command, api *string, timeout *time.Duration) {
 	cmd.Flags().StringVar(api, "api", "", "Use one tool set by ID, such as assist or homeassistant (default: what the integration exposes)")
-	cmd.Flags().DurationVar(timeout, "timeout", mcpTimeout, "Maximum time to wait for each request (Home Assistant gives up after 60s)")
+	cmd.Flags().DurationVar(timeout, "timeout", mcpTimeout, "Maximum time to wait for the tool list and for the call (Home Assistant gives up after 60s)")
 }
 
 func annotateMCPCommand(cmd *cobra.Command, sideEffect string) {

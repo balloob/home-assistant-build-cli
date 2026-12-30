@@ -27,7 +27,8 @@ given: short IDs are not expanded.
 
 A tool that Home Assistant marks as destructive asks for confirmation; pass
 --force to skip it. Before Home Assistant 2026.10 no tool is marked, so every
-tool asks. --plan shows the tool's side effect without calling it.
+tool asks. --plan previews the call without making it; with --json it shows
+the tool's side effect.
 
 The call is sent once and never retried. Unless the tool only reads, a lost
 connection or a --timeout leaves the outcome unknown.`,

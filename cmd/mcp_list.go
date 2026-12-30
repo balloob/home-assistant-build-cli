@@ -27,7 +27,7 @@ func newMCPListCommand() *cobra.Command {
 		Long: `List the MCP tools with their side effect (read, write or destructive) and
 the first sentence of their description. 'hab mcp get <tool>' shows the rest.
 
---search keeps the tools whose name or description contains every word.`,
+--search keeps the tools whose name, title or description contains every word.`,
 		Example: `  hab mcp list --search "sidebar" --json
   hab mcp list --brief --api assist`,
 		Args: cobra.NoArgs,
@@ -65,7 +65,7 @@ the first sentence of their description. 'hab mcp get <tool>' shows the rest.
 		},
 	}
 	registerMCPFlags(cmd, &api, &timeout)
-	cmd.Flags().StringVar(&search, "search", "", "Only tools whose name or description contains every word")
+	cmd.Flags().StringVar(&search, "search", "", "Only tools whose name, title or description contains every word")
 	flags = RegisterListFlags(cmd, "name")
 	cmd.Flags().Lookup("brief").Usage = "Return names and side effects only"
 	annotateMCPCommand(cmd, "read")

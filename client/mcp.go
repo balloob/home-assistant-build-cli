@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/home-assistant/hab/input"
+	log "github.com/sirupsen/logrus"
 )
 
 // The MCP revision hab speaks, as far as Home Assistant needs it. It has no
@@ -19,6 +21,10 @@ import (
 // and ignore the extra fields.
 // https://modelcontextprotocol.io/specification/2026-07-28/basic
 const mcpProtocolVersion = "2026-07-28"
+
+// Following a redirect would turn the POST into a GET or send a tool call
+// again, and could carry the token to plain HTTP.
+var mcpHTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // MCPClient calls the MCP server of Home Assistant's "Model Context Protocol
 // Server" integration with the Home Assistant access token.
@@ -147,11 +153,12 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 	req.Header.Set("MCP-Protocol-Version", mcpProtocolVersion)
 	req.Header.Set("Mcp-Method", method)
 	if name != "" {
-		req.Header.Set("Mcp-Name", name)
+		req.Header.Set("Mcp-Name", mcpHeaderValue(name))
 	}
 
+	log.WithFields(log.Fields{"method": method, "url": c.endpoint()}).Debug("MCP request")
 	// Transport errors stay wrapped, so they are classified like any request's.
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := mcpHTTPClient.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("MCP request failed: %w", err)
 	}
@@ -160,6 +167,7 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 	if err != nil {
 		return 0, fmt.Errorf("MCP request failed: %w", err)
 	}
+	log.WithFields(log.Fields{"status": resp.StatusCode, "bodyLength": len(data)}).Debug("MCP response")
 
 	var message struct {
 		Result json.RawMessage `json:"result"`
@@ -174,7 +182,7 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 		return resp.StatusCode, &APIError{Code: ErrCodeAPIError, Message: "MCP server: " + message.Error.Message, Details: map[string]any{"rpc_code": message.Error.Code}, StatusCode: resp.StatusCode}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return resp.StatusCode, c.statusError(resp.StatusCode, data)
+		return resp.StatusCode, c.statusError(resp, data)
 	}
 	if decodeErr != nil || message.Result == nil {
 		return resp.StatusCode, &APIError{Code: ErrCodeAPIError, Message: "the MCP server sent no JSON-RPC result"}
@@ -185,13 +193,27 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 	return resp.StatusCode, nil
 }
 
-func (c *MCPClient) statusError(status int, body []byte) error {
+// mcpHeaderValue encodes a tool name that an HTTP header cannot hold, as the
+// specification requires. Connected MCP servers choose their tools' names.
+func mcpHeaderValue(value string) string {
+	if value == strings.TrimSpace(value) && !strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' }) &&
+		!(strings.HasPrefix(value, "=?base64?") && strings.HasSuffix(value, "?=")) {
+		return value
+	}
+	return "=?base64?" + base64.StdEncoding.EncodeToString([]byte(value)) + "?="
+}
+
+func (c *MCPClient) statusError(resp *http.Response, body []byte) error {
+	status := resp.StatusCode
 	text := strings.TrimSpace(string(body))
 	if len(text) > 500 {
 		text = strings.ToValidUTF8(text[:500], "") + "…"
 	}
 	apiErr := &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("MCP server answered HTTP %d: %s", status, text), StatusCode: status}
 	switch {
+	case status >= 300 && status < 400:
+		apiErr.Message = fmt.Sprintf("MCP server answered HTTP %d, a redirect to %q", status, resp.Header.Get("Location"))
+		apiErr.SuggestedFix = "Log in with the address the redirect leads to; hab does not follow redirects here."
 	case status == http.StatusUnauthorized:
 		apiErr.Code, apiErr.Category = ErrCodeAuthenticationError, "authentication"
 	case status == http.StatusForbidden:
@@ -200,7 +222,7 @@ func (c *MCPClient) statusError(status int, body []byte) error {
 	case status == http.StatusNotFound:
 		apiErr.Code, apiErr.Category = ErrCodeNotFound, "not_found"
 		if c.API != "" {
-			apiErr.SuggestedFix = "Check the --api ID and that the 'Model Context Protocol Server' integration is set up."
+			apiErr.SuggestedFix = "Check the --api ID, that Home Assistant is 2026.8 or later, and that the 'Model Context Protocol Server' integration is set up."
 		} else {
 			apiErr.SuggestedFix = "Add the 'Model Context Protocol Server' integration in Home Assistant."
 			apiErr.SuggestedCommands = []string{"hab integration flow start mcp_server --json"}
