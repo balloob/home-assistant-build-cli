@@ -12,6 +12,8 @@ import (
 
 	"github.com/home-assistant/hab/auth"
 	"github.com/home-assistant/hab/client"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 type mcpRequest struct {
@@ -193,16 +195,20 @@ func TestMCPCallFailures(t *testing.T) {
 	slow := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 	gateway := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }
 	for _, tc := range []struct {
-		name, tool, code, category string
-		answer                     http.HandlerFunc
+		name, tool, code, category, message string
+		answer                              http.HandlerFunc
 	}{
-		{"tool error", "demo__read", client.ErrCodeAPIError, "api",
+		{"tool error", "demo__read", client.ErrCodeAPIError, "api", "nope",
 			mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"Error calling tool: nope"}]}}`)},
-		{"protocol error", "demo__read", client.ErrCodeAPIError, "api",
+		{"protocol error", "demo__read", client.ErrCodeAPIError, "api", "nope",
 			mcpAnswer(`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"nope"}}`)},
-		{"read timeout", "demo__read", client.ErrCodeTimeout, "api", slow},
-		{"write timeout", "demo__set", client.ErrCodeTimeout, "unknown_outcome", slow},
-		{"write behind a failing gateway", "demo__set", client.ErrCodeConnectionError, "unknown_outcome", gateway},
+		{"unfinished result", "demo__read", client.ErrCodeAPIError, "api", "input_required",
+			mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required"}}`)},
+		{"malformed result", "demo__read", client.ErrCodeAPIError, "api", "unexpected result",
+			mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":"yes"}`)},
+		{"read timeout", "demo__read", client.ErrCodeTimeout, "timeout", "", slow},
+		{"write timeout", "demo__set", client.ErrCodeTimeout, "unknown_outcome", "", slow},
+		{"write behind a failing gateway", "demo__set", client.ErrCodeConnectionError, "unknown_outcome", "", gateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mcpTestServer(t, tc.answer)
@@ -211,10 +217,30 @@ func TestMCPCallFailures(t *testing.T) {
 			if code != tc.code || details["category"] != tc.category {
 				t.Fatalf("%s %v: %v", code, details, err)
 			}
-			if tc.category == "api" && tc.code == client.ErrCodeAPIError && !strings.Contains(message, "nope") {
+			if !strings.Contains(message, tc.message) {
 				t.Fatalf("message: %s", message)
 			}
 		})
+	}
+}
+
+func TestMCPTextOutput(t *testing.T) {
+	mcpTestServer(t, mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}]}}`))
+	for _, tc := range []struct {
+		command *cobra.Command
+		args    []string
+		want    string
+	}{
+		{newMCPListCommand(), nil, "demo__read (read): Read the sidebar.\n"},
+		{newMCPGetCommand(), []string{"demo__read"}, `"name": "demo__read"`},
+		{newMCPCallCommand(), []string{"demo__read"}, "done\n"},
+	} {
+		// executeAppTest asks for JSON; PreRun runs after that.
+		tc.command.PreRun = func(*cobra.Command, []string) { viper.Set("text", true) }
+		out, err := executeAppTest(t, tc.command, tc.args...)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("%s: %v %q", tc.command.Name(), err, out)
+		}
 	}
 }
 

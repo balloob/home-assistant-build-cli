@@ -4,18 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/home-assistant/hab/input"
 )
 
-// The MCP revision hab speaks. It has no handshake or session: every request
-// is one POST. Home Assistant releases older than the revision answer it too,
-// because they also serve each POST on its own and ignore the extra fields.
+// The MCP revision hab speaks, as far as Home Assistant needs it. It has no
+// handshake or session: every request is one POST. Home Assistant releases older
+// than the revision answer it too, because they also serve each POST on its own
+// and ignore the extra fields.
 // https://modelcontextprotocol.io/specification/2026-07-28/basic
 const mcpProtocolVersion = "2026-07-28"
 
@@ -54,8 +55,9 @@ func (t MCPTool) SideEffect() string {
 
 // MCPResult is the result of a tool call.
 type MCPResult struct {
-	Content []map[string]any `json:"content"`
-	IsError bool             `json:"isError"`
+	Content    []map[string]any `json:"content"`
+	IsError    bool             `json:"isError"`
+	ResultType string           `json:"resultType"`
 }
 
 // Data returns what the tool answered. Home Assistant sends one text block
@@ -66,10 +68,8 @@ func (r *MCPResult) Data() any {
 		return r.Content
 	}
 	text, _ := r.Content[0]["text"].(string)
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber() // keep large IDs exact
 	var value any
-	if decoder.Decode(&value) == nil && !decoder.More() {
+	if input.DecodeJSONExact([]byte(text), &value) == nil { // keeps large IDs exact
 		return value
 	}
 	return text
@@ -84,7 +84,12 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 			Tools      []MCPTool `json:"tools"`
 			NextCursor *string   `json:"nextCursor"`
 		}
-		if err := c.request(ctx, "tools/list", "", params, &page); err != nil {
+		// Listing changes nothing, so it is asked again while a proxy answers
+		// for a Home Assistant that is down.
+		err := retryGateway(ctx, func() (int, error) {
+			return c.request(ctx, "tools/list", "", params, &page)
+		})
+		if err != nil {
 			return nil, err
 		}
 		tools = append(tools, page.Tools...)
@@ -100,8 +105,12 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 func (c *MCPClient) CallTool(ctx context.Context, name string, arguments map[string]any) (*MCPResult, error) {
 	var result MCPResult
 	params := map[string]any{"name": name, "arguments": arguments}
-	if err := c.request(ctx, "tools/call", name, params, &result); err != nil {
+	if _, err := c.request(ctx, "tools/call", name, params, &result); err != nil {
 		return nil, err
+	}
+	// Any other type means the tool has not run to the end.
+	if result.ResultType != "" && result.ResultType != "complete" {
+		return nil, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("the MCP server answered with a %q result, which hab does not support", result.ResultType)}
 	}
 	return &result, nil
 }
@@ -115,8 +124,9 @@ func (c *MCPClient) endpoint() string {
 }
 
 // request sends one JSON-RPC request and decodes its result. name is the tool
-// a request is about, which the protocol repeats in a header.
-func (c *MCPClient) request(ctx context.Context, method, name string, params map[string]any, result any) error {
+// a request is about, which the protocol repeats in a header. status is the
+// HTTP status, or 0 if the server did not answer.
+func (c *MCPClient) request(ctx context.Context, method, name string, params map[string]any, result any) (status int, err error) {
 	params["_meta"] = map[string]any{
 		"io.modelcontextprotocol/protocolVersion":    mcpProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
@@ -124,11 +134,11 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 	}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
@@ -140,14 +150,15 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 		req.Header.Set("Mcp-Name", name)
 	}
 
+	// Transport errors stay wrapped, so they are classified like any request's.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return mcpTransportError(err)
+		return 0, fmt.Errorf("MCP request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return mcpTransportError(err)
+		return 0, fmt.Errorf("MCP request failed: %w", err)
 	}
 
 	var message struct {
@@ -160,29 +171,18 @@ func (c *MCPClient) request(ctx context.Context, method, name string, params map
 	decodeErr := json.Unmarshal(data, &message)
 	// A server may send a JSON-RPC error with a non-200 status.
 	if decodeErr == nil && message.Error != nil {
-		return &APIError{Code: ErrCodeAPIError, Message: "MCP server: " + message.Error.Message, Details: map[string]any{"rpc_code": message.Error.Code}, StatusCode: resp.StatusCode}
+		return resp.StatusCode, &APIError{Code: ErrCodeAPIError, Message: "MCP server: " + message.Error.Message, Details: map[string]any{"rpc_code": message.Error.Code}, StatusCode: resp.StatusCode}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return c.statusError(resp.StatusCode, data)
+		return resp.StatusCode, c.statusError(resp.StatusCode, data)
 	}
 	if decodeErr != nil || message.Result == nil {
-		return &APIError{Code: ErrCodeAPIError, Message: "the MCP server sent no JSON-RPC result"}
+		return resp.StatusCode, &APIError{Code: ErrCodeAPIError, Message: "the MCP server sent no JSON-RPC result"}
 	}
-	decoder := json.NewDecoder(bytes.NewReader(message.Result))
-	decoder.UseNumber()
-	return decoder.Decode(result)
-}
-
-func mcpTransportError(err error) error {
-	code := ErrCodeConnectionError
-	var netErr net.Error
-	switch {
-	case errors.Is(err, context.Canceled):
-		code = ErrCodeCancelled
-	case errors.As(err, &netErr) && netErr.Timeout():
-		code = ErrCodeTimeout
+	if err := input.DecodeJSONExact(message.Result, result); err != nil {
+		return resp.StatusCode, &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("the MCP server sent an unexpected result: %s", err)}
 	}
-	return &APIError{Code: code, Message: fmt.Sprintf("MCP request failed: %s", err)}
+	return resp.StatusCode, nil
 }
 
 func (c *MCPClient) statusError(status int, body []byte) error {
@@ -193,12 +193,12 @@ func (c *MCPClient) statusError(status int, body []byte) error {
 	apiErr := &APIError{Code: ErrCodeAPIError, Message: fmt.Sprintf("MCP server answered HTTP %d: %s", status, text), StatusCode: status}
 	switch {
 	case status == http.StatusUnauthorized:
-		apiErr.Code = ErrCodeAuthenticationError
+		apiErr.Code, apiErr.Category = ErrCodeAuthenticationError, "authentication"
 	case status == http.StatusForbidden:
-		apiErr.Code = ErrCodePermissionDenied
+		apiErr.Code, apiErr.Category = ErrCodePermissionDenied, "authorization"
 		apiErr.SuggestedFix = "Use a Home Assistant administrator account, or --api assist, which any account can use."
 	case status == http.StatusNotFound:
-		apiErr.Code = ErrCodeNotFound
+		apiErr.Code, apiErr.Category = ErrCodeNotFound, "not_found"
 		if c.API != "" {
 			apiErr.SuggestedFix = "Check the --api ID and that the 'Model Context Protocol Server' integration is set up."
 		} else {
@@ -207,7 +207,7 @@ func (c *MCPClient) statusError(status int, body []byte) error {
 		}
 	case isGatewayStatus(status):
 		// The request may have reached Home Assistant, so this is not a plain refusal.
-		apiErr.Code = ErrCodeConnectionError
+		apiErr.Code, apiErr.Category, apiErr.Retryable = ErrCodeConnectionError, "connection", true
 	}
 	return apiErr
 }

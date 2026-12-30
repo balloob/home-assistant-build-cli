@@ -26,7 +26,8 @@ object; 'hab mcp get <tool>' shows which it takes. Arguments are sent as
 given: short IDs are not expanded.
 
 A tool that Home Assistant marks as destructive asks for confirmation; pass
---force to skip it. --plan shows the tool's side effect without calling it.
+--force to skip it. Before Home Assistant 2026.10 no tool is marked, so every
+tool asks. --plan shows the tool's side effect without calling it.
 
 The call is sent once and never retried. Unless the tool only reads, a lost
 connection or a --timeout leaves the outcome unknown.`,
@@ -118,7 +119,7 @@ func mcpToolError(name string, data any) error {
 		Code:              client.ErrCodeAPIError,
 		Message:           fmt.Sprintf("tool %s failed: %s", name, detail),
 		Details:           map[string]any{"result": data},
-		SuggestedFix:      "Check the arguments against the tool's input schema.",
+		SuggestedFix:      "Check the arguments against the tool's input schema. If the tool writes, check the state before retrying.",
 		SuggestedCommands: []string{"hab mcp get " + name + " --json"},
 	}
 }

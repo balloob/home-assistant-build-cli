@@ -24,9 +24,14 @@ the MCP servers Home Assistant connects to, so check it for tasks that have
 no dedicated hab command.
 
 Requires the "Model Context Protocol Server" integration. Its options choose
-which AI tool sets the tools come from. --api uses one set by ID instead;
-'hab ws call llm/api/list' lists the IDs. An administrator account is needed
-for every set except Device control (--api assist).`,
+which AI tool sets the tools come from. --api uses one set by ID instead
+(Home Assistant 2026.8 or later), and skips the integration's Read-only
+option; 'hab ws call llm/api/list' lists the IDs (2026.9 or later). An
+administrator account is needed for every set except Device control
+(--api assist).
+
+Home Assistant marks each tool's side effect from 2026.10. Older releases mark
+none, so every tool counts as destructive there.`,
 	GroupID: "other",
 }
 
@@ -38,7 +43,7 @@ func init() {
 // registerMCPFlags adds the flags every mcp command takes.
 func registerMCPFlags(cmd *cobra.Command, api *string, timeout *time.Duration) {
 	cmd.Flags().StringVar(api, "api", "", "Use one tool set by ID, such as assist or homeassistant (default: what the integration exposes)")
-	cmd.Flags().DurationVar(timeout, "timeout", mcpTimeout, "Maximum time to wait for each request")
+	cmd.Flags().DurationVar(timeout, "timeout", mcpTimeout, "Maximum time to wait for each request (Home Assistant gives up after 60s)")
 }
 
 func annotateMCPCommand(cmd *cobra.Command, sideEffect string) {
@@ -93,7 +98,7 @@ func findMCPTool(cmd *cobra.Command, c *client.MCPClient, name string, timeout t
 		return client.MCPTool{}, &client.APIError{
 			Code:              client.ErrCodeNotFound,
 			Message:           fmt.Sprintf("no MCP tool named %q", name),
-			SuggestedFix:      "Search for the exact name. A tool set the integration does not expose needs --api.",
+			SuggestedFix:      "Search for the exact name. The integration's options choose which tools it offers; 'hab mcp --help' explains.",
 			SuggestedCommands: []string{"hab mcp list --search <words> --json"},
 		}
 	}
