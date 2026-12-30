@@ -650,6 +650,20 @@ hab ws call camera/capabilities --data '{"entity_id":"camera.front"}' --json
 
 Prefer a dedicated command when one exists. A command can change state or delete data, and `ws call` does not ask for confirmation, because Home Assistant does not mark which commands write. `--plan` previews it with the payload hidden. Subscription commands print only their first result; events are not collected.
 
+### MCP tools
+
+```bash
+hab mcp list --search sidebar
+hab mcp get homeassistant__render_template
+hab mcp call homeassistant__render_template --data '{"template":"{{ states(\"sun.sun\") }}"}' --json
+```
+
+`hab mcp` lists and calls the tools of Home Assistant's [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/) integration, with the login `hab` already has. Integrations add tools there too, as do the MCP servers Home Assistant connects to, so it covers tasks that have no dedicated `hab` command. Set up the integration first; no MCP client or token is needed.
+
+The integration's options choose which tool sets the tools come from. `--api <id>` uses one set instead, such as `assist` or `homeassistant` (`hab ws call llm/api/list` lists the IDs). Every set except `assist` needs an administrator account.
+
+`list` shows each tool's side effect (`read`, `write` or `destructive`) as Home Assistant marks it, and `call` asks for confirmation before a destructive tool (`--force` skips it). A call is sent once and never retried. Prefer a dedicated command when one exists.
+
 ### Integrations
 
 ```bash
@@ -1140,7 +1154,7 @@ hab action call light.turn_on -d '{"entity_id":"light.kitchen","brightness":200}
 - Capability probing via `hab capability probe --json`
 - Mutation planning via `--plan` and `--dry-run`
 - OAuth support plus token, Supervisor, and stored credential flows
-- REST, WebSocket, and ESPHome Device Builder transport support
+- REST, WebSocket, MCP, and ESPHome Device Builder transport support
 - Built-in guide recipes for LLM-driven workflows
 - ESPHome workflows for create, import, validate, build, upload, logs, catalog browsing, config patching, context, serial recovery, and Tasmota migration
 - Automatic update checks in interactive use and self-update via `hab update`
@@ -1171,6 +1185,7 @@ hab action call light.turn_on -d '{"entity_id":"light.kitchen","brightness":200}
 | `dashboard` | Manage dashboards, views, badges, sections, cards, and raw config |
 | `backup` | Inspect backup support and manage backup lifecycle |
 | `marketplace` | Browse, install, and manage Marketplace repositories |
+| `mcp` | List and call the tools of Home Assistant's MCP server |
 | `energy` | Manage energy dashboard preferences and metadata |
 | `diagnostics` | Inspect diagnostics handlers |
 | `network` | Inspect and configure network settings |

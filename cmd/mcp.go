@@ -1,0 +1,101 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"slices"
+	"time"
+
+	"github.com/home-assistant/hab/client"
+	"github.com/spf13/cobra"
+)
+
+// Home Assistant gives up on an MCP request after 60 seconds.
+const mcpTimeout = 60 * time.Second
+
+var mcpCmd = &cobra.Command{
+	Use:   "mcp",
+	Short: "Use the tools of Home Assistant's MCP server",
+	Long: `Find and call the tools that Home Assistant offers over the Model Context
+Protocol, with the login hab already has. Integrations add tools there, as do
+the MCP servers Home Assistant connects to, so check it for tasks that have
+no dedicated hab command.
+
+Requires the "Model Context Protocol Server" integration. Its options choose
+which AI tool sets the tools come from. --api uses one set by ID instead;
+'hab ws call llm/api/list' lists the IDs. An administrator account is needed
+for every set except Device control (--api assist).`,
+	GroupID: "other",
+}
+
+func init() {
+	rootCmd.AddCommand(mcpCmd)
+	mcpCmd.AddCommand(newMCPListCommand(), newMCPGetCommand(), newMCPCallCommand())
+}
+
+// registerMCPFlags adds the flags every mcp command takes.
+func registerMCPFlags(cmd *cobra.Command, api *string, timeout *time.Duration) {
+	cmd.Flags().StringVar(api, "api", "", "Use one tool set by ID, such as assist or homeassistant (default: what the integration exposes)")
+	cmd.Flags().DurationVar(timeout, "timeout", mcpTimeout, "Maximum time to wait for each request")
+}
+
+func annotateMCPCommand(cmd *cobra.Command, sideEffect string) {
+	mergeSchemaAnnotation(cmd, SchemaAnnotation{
+		SideEffect:   sideEffect,
+		OutputMode:   "json_envelope",
+		Capabilities: []string{"auth", "http"},
+		ResourceType: "mcp_tool",
+		GuideTopic:   "management",
+		InputSources: []string{"args", "flags"},
+	})
+}
+
+func newMCPClient(api string, timeout time.Duration) (*client.MCPClient, error) {
+	if timeout <= 0 {
+		return nil, inputErrorf("--timeout must be positive")
+	}
+	if api != "" {
+		if err := validateAPIPathSegment(api); err != nil {
+			return nil, inputErrorf("invalid --api; use a tool set ID such as assist or homeassistant")
+		}
+	}
+	creds, err := getCredentials()
+	if err != nil || creds == nil {
+		return nil, err
+	}
+	noteTransport("http")
+	return &client.MCPClient{BaseURL: creds.URL, Token: creds.AccessToken, API: api, Version: Version}, nil
+}
+
+// mcpContext limits one request, so time spent at a prompt does not count.
+func mcpContext(cmd *cobra.Command, timeout time.Duration) (context.Context, func()) {
+	signalCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+	ctx, cancel := context.WithTimeout(signalCtx, timeout)
+	return ctx, func() { cancel(); stop() }
+}
+
+func listMCPTools(cmd *cobra.Command, c *client.MCPClient, timeout time.Duration) ([]client.MCPTool, error) {
+	ctx, done := mcpContext(cmd, timeout)
+	defer done()
+	return c.ListTools(ctx)
+}
+
+// findMCPTool looks a tool up by name: the server has no request for one tool.
+func findMCPTool(cmd *cobra.Command, c *client.MCPClient, name string, timeout time.Duration) (client.MCPTool, error) {
+	tools, err := listMCPTools(cmd, c, timeout)
+	if err != nil {
+		return client.MCPTool{}, err
+	}
+	i := slices.IndexFunc(tools, func(t client.MCPTool) bool { return t.Name == name })
+	if i < 0 {
+		return client.MCPTool{}, &client.APIError{
+			Code:              client.ErrCodeNotFound,
+			Message:           fmt.Sprintf("no MCP tool named %q", name),
+			SuggestedFix:      "Search for the exact name. A tool set the integration does not expose needs --api.",
+			SuggestedCommands: []string{"hab mcp list --search <words> --json"},
+		}
+	}
+	return tools[i], nil
+}

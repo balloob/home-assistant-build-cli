@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -117,6 +118,15 @@ func getCredentials() (*auth.Credentials, error) {
 		noteAuthSource(creds.Source)
 	}
 	return creds, err
+}
+
+// printIndentedJSON writes v to stdout as indented JSON, for text output of
+// values that tables would cut.
+func printIndentedJSON(v any) error {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(v)
 }
 
 // getTextMode returns whether text output mode is enabled.

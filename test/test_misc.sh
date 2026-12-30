@@ -961,6 +961,45 @@ run_ws_tests() {
     if echo "$result" | jq -e '.success and .data == null' >/dev/null; then pass "ws call subscription returns the first result"; else fail "ws call subscription: $result"; fi
 }
 
+run_mcp_tests() {
+    log_section "MCP Tools"
+    do_auth_login
+    local result flow
+
+    flow=$(run_hab integration flow start mcp_server)
+    if [ "$(echo "$flow" | jq -r '.data.type // empty')" = "form" ]; then
+        result=$(run_hab integration flow step "$(echo "$flow" | jq -r '.data.flow_id')" --data '{}')
+        if echo "$result" | jq -e '.data.type == "create_entry"' >/dev/null; then pass "add the MCP server"; else fail "add the MCP server: $result"; fi
+    fi
+
+    result=$(run_hab mcp list)
+    if echo "$result" | jq -e '.success and ([.data[] | select(.name == "homeassistant__render_template" and .side_effect == "read")] | length) == 1' >/dev/null; then pass "mcp list"; else fail "mcp list: $result"; fi
+    result=$(run_hab mcp list --api assist --count)
+    if echo "$result" | jq -e '.success and .data.count > 0' >/dev/null; then pass "mcp list of one tool set"; else fail "mcp list --api assist: $result"; fi
+    result=$(run_hab mcp get homeassistant__render_template)
+    if echo "$result" | jq -e '.data.input_schema.required == ["template"]' >/dev/null; then pass "mcp get"; else fail "mcp get: $result"; fi
+
+    result=$(run_hab mcp call homeassistant__render_template --data '{"template":"{{ 6 * 7 }}"}')
+    if echo "$result" | jq -e '.success and (.data.result | tostring) == "42"' >/dev/null; then pass "mcp call"; else fail "mcp call: $result"; fi
+    result=$(run_hab mcp call homeassistant__render_template --data '{"template":"{{ 1 + }}"}')
+    if echo "$result" | jq -e '.success == false and (.error.message | contains("TemplateSyntaxError"))' >/dev/null; then pass "mcp call tool error"; else fail "mcp call tool error: $result"; fi
+
+    result=$(run_hab mcp call homeassistant__call_action --data '{"action":"persistent_notification.create","data":{"message":"mcp test","notification_id":"hab_mcp_test"}}' </dev/null)
+    if echo "$result" | jq -e '.error.code == "CONFIRMATION_REQUIRED"' >/dev/null; then pass "mcp call of a destructive tool asks first"; else fail "mcp confirmation: $result"; fi
+    result=$(run_hab notification list)
+    if echo "$result" | jq -e '[.data[] | select(.notification_id == "hab_mcp_test")] | length == 0' >/dev/null; then pass "mcp refused call changes nothing"; else fail "mcp refused call changed: $result"; fi
+    result=$(run_hab mcp call homeassistant__call_action --force --data '{"action":"persistent_notification.create","data":{"message":"mcp test","notification_id":"hab_mcp_test"}}')
+    if echo "$result" | jq -e '.success' >/dev/null; then pass "mcp call --force"; else fail "mcp call --force: $result"; fi
+    result=$(run_hab notification list)
+    if echo "$result" | jq -e '[.data[] | select(.notification_id == "hab_mcp_test")] | length == 1' >/dev/null; then pass "mcp call changed Home Assistant"; else fail "mcp call made no change: $result"; fi
+    run_hab notification dismiss hab_mcp_test >/dev/null
+
+    result=$(run_hab mcp call no_such_tool)
+    if echo "$result" | jq -e '.error.code == "NOT_FOUND"' >/dev/null; then pass "mcp unknown tool"; else fail "mcp unknown tool: $result"; fi
+    result=$(run_hab mcp list --api no_such_api)
+    if echo "$result" | jq -e '.error.code == "NOT_FOUND"' >/dev/null; then pass "mcp unknown tool set"; else fail "mcp unknown tool set: $result"; fi
+}
+
 run_management_tests() {
     log_section "Instance Management"
     do_auth_login
@@ -1099,6 +1138,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     run_marketplace_tests
     run_app_tests
     run_ws_tests
+    run_mcp_tests
     run_management_tests
     print_summary "Miscellaneous Tests"
     exit $?

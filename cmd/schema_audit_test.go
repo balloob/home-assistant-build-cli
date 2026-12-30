@@ -131,6 +131,7 @@ func reviewedEffect(t *testing.T, path, name string) string {
 		"hab integration subentry update":     "write",
 		"hab integration types":               "read",
 		"hab integration update":              "write",
+		"hab mcp call":                        "destructive",
 		"hab media browse":                    "read",
 		"hab media delete":                    "destructive",
 		"hab media resolve":                   "read",

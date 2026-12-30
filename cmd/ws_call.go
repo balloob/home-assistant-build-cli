@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/internal/redact"
@@ -67,10 +65,7 @@ The command is sent once and never retried. If the connection drops, or
 				return nil
 			}
 			// Text tables cut columns, rows and nested values.
-			encoder := json.NewEncoder(os.Stdout)
-			encoder.SetEscapeHTML(false)
-			encoder.SetIndent("", "  ")
-			return encoder.Encode(result)
+			return printIndentedJSON(result)
 		},
 	}
 	f.input.Register(cmd)
