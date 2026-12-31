@@ -77,7 +77,7 @@ connection or a --timeout leaves the outcome unknown.`,
 			}
 			data := result.Data()
 			if result.IsError {
-				return mcpToolError(tool.Name, data)
+				return mcpToolError(c, tool.Name, data)
 			}
 			if !textMode {
 				output.PrintOutputWithContext(data, false, "", output.EnvelopeContext{Operation: "call", ResourceType: "mcp_tool"})
@@ -104,7 +104,7 @@ connection or a --timeout leaves the outcome unknown.`,
 
 // mcpToolError reports what a failed tool answered. Text mode prints only the
 // message, so it carries the start of the answer.
-func mcpToolError(name string, data any) error {
+func mcpToolError(c *client.MCPClient, name string, data any) error {
 	detail, ok := data.(string)
 	if !ok {
 		encoded, err := json.Marshal(data)
@@ -121,6 +121,6 @@ func mcpToolError(name string, data any) error {
 		Message:           fmt.Sprintf("tool %s failed: %s", name, detail),
 		Details:           map[string]any{"result": data},
 		SuggestedFix:      "Check the arguments against the tool's input schema. If the tool writes, check the state before retrying.",
-		SuggestedCommands: []string{"hab mcp get " + name + " --json"},
+		SuggestedCommands: mcpSuggestion(c, "hab mcp get "+name+" --json"),
 	}
 }

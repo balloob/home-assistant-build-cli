@@ -658,11 +658,11 @@ hab mcp get homeassistant__render_template
 hab mcp call homeassistant__render_template --data '{"template":"{{ states(\"sun.sun\") }}"}' --json
 ```
 
-`hab mcp` lists and calls the tools of Home Assistant's [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/) integration, with the login `hab` already has. Integrations add tools there too, as do the MCP servers Home Assistant connects to, so it covers tasks that have no dedicated `hab` command. Set up the integration first; no MCP client or token is needed.
+`hab mcp` lists and calls the tools of Home Assistant's [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/) integration, with the login `hab` already has. Integrations add tools there too, as do the MCP servers Home Assistant connects to, so it covers tasks that have no dedicated `hab` command. It needs Home Assistant 2025.11 or later with the integration set up, but no MCP client or extra token.
 
-The integration's options choose which tool sets the tools come from. `--api <id>` uses one set instead, such as `assist` or `homeassistant` (Home Assistant 2026.8 or later), and skips the integration's Read-only option. `hab ws call llm/api/list` lists the IDs (2026.9 or later). Every set except `assist` needs an administrator account.
+The integration's options choose which tool sets the tools come from, and whether an administrator account is needed. `--api <id>` uses one set instead (Home Assistant 2026.8 or later) and skips the integration's Read-only option; with it, every set except `assist` needs an administrator account. `hab ws call llm/api/list` lists the IDs (2026.9 or later). The `homeassistant` set, whose tools the examples call, needs 2026.11.
 
-`list` shows each tool's side effect (`read`, `write` or `destructive`), and `call` asks for confirmation before a destructive tool (`--force` skips it). Home Assistant marks side effects from 2026.10; older releases mark none, so every tool counts as destructive there. A call is sent once and never retried. Prefer a dedicated command when one exists.
+`list` shows each tool's side effect (`read`, `write` or `destructive`), and `call` asks for confirmation before a destructive tool (`--force` skips it). Home Assistant marks side effects from 2026.10; older releases mark none, so every tool counts as destructive there. Tools of connected MCP servers carry the marks those servers declare. A call is sent once and never retried. Prefer a dedicated command when one exists.
 
 ### Integrations
 

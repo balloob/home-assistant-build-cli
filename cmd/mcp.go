@@ -23,15 +23,17 @@ Protocol, with the login hab already has. Integrations add tools there, as do
 the MCP servers Home Assistant connects to, so check it for tasks that have
 no dedicated hab command.
 
-Requires the "Model Context Protocol Server" integration. Its options choose
-which AI tool sets the tools come from. --api uses one set by ID instead
-(Home Assistant 2026.8 or later), and skips the integration's Read-only
-option; 'hab ws call llm/api/list' lists the IDs (2026.9 or later). An
-administrator account is needed for every set except Device control
-(--api assist).
+Requires Home Assistant 2025.11 or later with the "Model Context Protocol
+Server" integration. Its options choose which AI tool sets the tools come
+from, and whether an administrator account is needed. --api uses one set by ID
+instead (2026.8 or later), skips the integration's Read-only option, and needs
+an administrator for every set except Device control (assist). 'hab ws call
+llm/api/list' lists the IDs (2026.9 or later). The homeassistant set, whose
+tools the examples call, needs 2026.11.
 
 Home Assistant marks each tool's side effect from 2026.10. Older releases mark
-none, so every tool counts as destructive there.`,
+none, so every tool counts as destructive there. Tools of connected MCP
+servers carry the marks those servers declare.`,
 	GroupID: "other",
 }
 
@@ -99,8 +101,16 @@ func findMCPTool(cmd *cobra.Command, c *client.MCPClient, name string, timeout t
 			Code:              client.ErrCodeNotFound,
 			Message:           fmt.Sprintf("no MCP tool named %q", name),
 			SuggestedFix:      "Search for the exact name. The integration's options choose which tools it offers; 'hab mcp --help' explains.",
-			SuggestedCommands: []string{"hab mcp list --search <words> --json"},
+			SuggestedCommands: mcpSuggestion(c, "hab mcp list --search <words> --json"),
 		}
 	}
 	return tools[i], nil
+}
+
+// mcpSuggestion keeps a suggested command on the tool set that was asked.
+func mcpSuggestion(c *client.MCPClient, command string) []string {
+	if c.API != "" {
+		command += " --api " + c.API
+	}
+	return []string{command}
 }

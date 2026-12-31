@@ -224,7 +224,7 @@ func (c *MCPClient) statusError(resp *http.Response, body []byte) error {
 		if c.API != "" {
 			apiErr.SuggestedFix = "Check the --api ID, that Home Assistant is 2026.8 or later, and that the 'Model Context Protocol Server' integration is set up."
 		} else {
-			apiErr.SuggestedFix = "Add the 'Model Context Protocol Server' integration in Home Assistant."
+			apiErr.SuggestedFix = "Check that Home Assistant is 2025.11 or later and has the 'Model Context Protocol Server' integration."
 			apiErr.SuggestedCommands = []string{"hab integration flow start mcp_server --json"}
 		}
 	case isGatewayStatus(status):

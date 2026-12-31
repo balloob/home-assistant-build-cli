@@ -224,6 +224,26 @@ func TestMCPCallFailures(t *testing.T) {
 	}
 }
 
+func TestMCPToolSetFlag(t *testing.T) {
+	fake := mcpTestServer(t, mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"nope"}]}}`))
+	for tool, want := range map[string]string{
+		"demo__read": "hab mcp get demo__read --json --api assist",
+		"nope":       "hab mcp list --search <words> --json --api assist",
+	} {
+		_, err := executeAppTest(t, newMCPCallCommand(), tool, "--api", "assist")
+		var apiErr *client.APIError
+		if !errors.As(err, &apiErr) || !slices.Equal(apiErr.SuggestedCommands, []string{want}) {
+			t.Fatalf("%s: %v", tool, err)
+		}
+	}
+
+	requests := len(fake.requests)
+	_, err := executeAppTest(t, newMCPListCommand(), "--api", "../states")
+	if code, _, _ := classifyError(err); code != client.ErrCodeInputError || len(fake.requests) != requests {
+		t.Fatalf("bad --api: %v", err)
+	}
+}
+
 func TestMCPTextOutput(t *testing.T) {
 	mcpTestServer(t, mcpAnswer(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}]}}`))
 	for _, tc := range []struct {

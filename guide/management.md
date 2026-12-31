@@ -19,7 +19,7 @@ A command can change state or delete data, and `ws call` does not ask for confir
 
 ## MCP tools
 
-`hab mcp` lists and calls the tools of Home Assistant's "Model Context Protocol Server" integration, including tools that integrations and connected MCP servers add. Check it when no dedicated command covers a task.
+`hab mcp` lists and calls the tools of Home Assistant's "Model Context Protocol Server" integration, including tools that integrations and connected MCP servers add. Check it when no dedicated command covers a task. It needs Home Assistant 2025.11 or later with that integration set up.
 
 ```bash
 hab mcp list --search sidebar --json
@@ -27,7 +27,7 @@ hab mcp get homeassistant__render_template --json
 hab mcp call homeassistant__render_template --data '{"template":"{{ states(\"sun.sun\") }}"}' --json
 ```
 
-Tools differ between instances, so find one with `list` and read its arguments with `get` before `call`. `--api <id>` uses one tool set, such as `assist` or `homeassistant` (Home Assistant 2026.8 or later; `hab ws call llm/api/list` lists the IDs on 2026.9 or later); without it the integration's options decide. It skips the integration's Read-only option. Each tool has a `side_effect` of `read`, `write` or `destructive`. `call` asks for confirmation before a destructive tool, and `--force` skips it. Releases before 2026.10 mark nothing, so every tool asks there. Some tools only preview at first and return a token to send back as `confirm`; their description says so. A call is never retried, so after a timeout or a lost connection, check the state before sending it again.
+Tools differ between instances, so find one with `list` and read its arguments with `get` before `call`. `--api <id>` uses one tool set, such as `assist` or `homeassistant` (Home Assistant 2026.8 or later; `hab ws call llm/api/list` lists the IDs on 2026.9 or later); without it the integration's options decide. It skips the integration's Read-only option. The `homeassistant` set, used in these examples, needs 2026.11. Each tool has a `side_effect` of `read`, `write` or `destructive`. `call` asks for confirmation before a destructive tool, and `--force` skips it. Releases before 2026.10 mark nothing, so every tool asks there. Tools of connected MCP servers carry the marks those servers declare. Some tools only preview at first and return a token to send back as `confirm`; their description says so. A call is never retried, so after a timeout or a lost connection, check the state before sending it again.
 
 ## Integration and repair flows
 
