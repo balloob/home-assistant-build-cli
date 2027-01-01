@@ -32,6 +32,7 @@ hab action data --json
 ```bash
 hab action call light.turn_on --entity light.kitchen --data '{"brightness": 180}'
 hab action call climate.set_temperature --entity climate.living_room --data '{"temperature": 22}'
+hab action call conversation.process --data '{"text":"Is a window open?"}' --return-response --timeout 2m
 ```
 
 ## Automations, Scripts, Scenes

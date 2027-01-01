@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
 	"github.com/spf13/cobra"
 )
@@ -15,16 +17,22 @@ var (
 	actionCallEntity         string
 	actionCallArea           string
 	actionCallReturnResponse bool
+	actionCallTimeout        time.Duration
 )
 
 var actionCallCmd = &cobra.Command{
 	Use:   "call [domain.action]",
 	Short: "Call an action with data",
-	Long:  `Call a Home Assistant action (service) with optional data.`,
+	Long: `Call a Home Assistant action (service) with optional data.
+
+Home Assistant answers when the action is finished. Raise --timeout for a slow
+one, such as conversation.process with a language model. An action that times
+out may still complete in Home Assistant.`,
 	Example: `  hab action call light.turn_on -e light.kitchen
   hab action call climate.set_temperature -e climate.living_room -d '{"temperature": 22}'
   hab action call weather.get_forecasts -e weather.home -d '{"type":"daily"}' -r
-  hab action call light.turn_off -a living_room`,
+  hab action call light.turn_off -a living_room
+  hab action call conversation.process -d '{"text":"Is a window open?"}' -r --timeout 2m`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runActionCall,
 }
@@ -39,6 +47,7 @@ func init() {
 	actionCallCmd.Flags().StringVarP(&actionCallArea, "area", "a", "", "Target area ID")
 	actionCallCmd.Flags().StringVar(&actionCallArea, "area-id", "", "Alias for --area")
 	actionCallCmd.Flags().BoolVarP(&actionCallReturnResponse, "return-response", "r", false, "Return action response")
+	actionCallCmd.Flags().DurationVar(&actionCallTimeout, "timeout", client.DefaultTimeout, "Maximum time to wait for the action to finish")
 	mergeSchemaAnnotation(actionCallCmd, SchemaAnnotation{
 		SideEffect:   "write",
 		OutputMode:   "json_envelope",
@@ -49,6 +58,9 @@ func init() {
 }
 
 func runActionCall(cmd *cobra.Command, args []string) error {
+	if actionCallTimeout <= 0 {
+		return inputErrorf("--timeout must be positive")
+	}
 	actionName, err := resolveArg(actionCallName, args, 0, "action name")
 	if err != nil {
 		return err
@@ -85,6 +97,10 @@ func runActionCall(cmd *cobra.Command, args []string) error {
 	restClient, err := getRESTClient()
 	if err != nil {
 		return err
+	}
+
+	if concrete, ok := restClient.(*client.RestClient); ok {
+		concrete.Timeout = actionCallTimeout
 	}
 
 	var result interface{}
