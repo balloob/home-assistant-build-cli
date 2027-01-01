@@ -1082,7 +1082,7 @@ run_management_tests() {
         if echo "$result" | jq -e '.success' >/dev/null; then pass "user delete"; else fail "user delete: $result"; fi
     else fail "user create: $result"; fi
 
-    payload='{"name":"Management pipeline","language":"en","conversation_engine":"homeassistant","conversation_language":"en","stt_engine":null,"stt_language":null,"tts_engine":null,"tts_language":null,"tts_voice":null,"wake_word_entity":null,"wake_word_id":null}'
+    payload='{"name":"Management pipeline","language":"en","conversation_engine":"conversation.home_assistant","conversation_language":"en","stt_engine":null,"stt_language":null,"tts_engine":null,"tts_language":null,"tts_voice":null,"wake_word_entity":null,"wake_word_id":null}'
     result=$(run_hab assist pipeline create --data "$payload")
     pipeline=$(echo "$result" | jq -r '.data.id // empty')
     if [ -n "$pipeline" ]; then
@@ -1090,6 +1090,8 @@ run_management_tests() {
         payload=$(echo "$payload" | jq '.name = "Updated pipeline"')
         result=$(run_hab assist pipeline update "$pipeline" --data "$payload")
         if echo "$result" | jq -e '.success and .data.name == "Updated pipeline"' >/dev/null; then pass "assist pipeline update"; else fail "pipeline update: $result"; fi
+        result=$(run_hab assist run "$pipeline" --sentence "what time is it")
+        if echo "$result" | jq -e '.success and ([.data.events[].type] | index("intent-end") != null and .[-1] == "run-end")' >/dev/null; then pass "assist run"; else fail "assist run: $result"; fi
         result=$(run_hab assist runs list "$pipeline")
         if echo "$result" | jq -e '.success and (.data.pipeline_runs | type) == "array"' >/dev/null; then pass "assist runs list"; else fail "runs list: $result"; fi
         result=$(run_hab assist pipeline delete "$pipeline" --force)

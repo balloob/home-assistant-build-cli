@@ -665,6 +665,16 @@ The integration's options choose which tool sets the tools come from, and whethe
 
 `list` shows each tool's side effect (`read`, `write` or `destructive`), and `call` asks for confirmation before a destructive tool (`--force` skips it). Home Assistant marks side effects from 2026.10; older releases mark none, so every tool counts as destructive there. Tools of connected MCP servers carry the marks those servers declare. A call is sent once and never retried. Prefer a dedicated command when one exists.
 
+### Assist pipelines
+
+```bash
+hab assist pipeline list
+hab assist run --sentence "what time is it"
+hab assist run <pipeline_id> --audio command.wav --output reply.mp3
+```
+
+`hab assist run` runs a pipeline until it ends and prints its events. Without an ID, the preferred pipeline runs. `--audio` takes a mono 16-bit PCM WAV file and starts with speech-to-text. `--output` also runs text-to-speech and saves the spoken answer to a new file. The conversation agent acts on the sentence, so a run can control devices. `--timeout` limits the run (default 5m).
+
 ### Integrations
 
 ```bash
