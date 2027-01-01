@@ -628,6 +628,27 @@ run_registry_tests() {
         else
             fail "area clear metadata fields: $OUTPUT"
         fi
+        log_test "area occupancy entity"
+        if run_hab area get "$AREA_ID" | jq -e '.data | has("occupancy_entity_id")' >/dev/null; then
+            OCCUPANCY_ENTRY=$(run_hab helper template create "Area metadata occupancy" --type binary_sensor --state '{{ true }}' --device-class occupancy | jq -r '.data.entry_id')
+            for attempt in 1 2 3 4 5; do
+                OCCUPANCY_ENTITY=$(run_hab search related config_entry "$OCCUPANCY_ENTRY" | jq -r '.data.related.entity[0] // empty')
+                if [ -n "$OCCUPANCY_ENTITY" ]; then break; fi
+                sleep 1
+            done
+            OUTPUT=$(run_hab area update "$AREA_ID" --occupancy-entity "$OCCUPANCY_ENTITY")
+            CLEARED=$(run_hab area update "$AREA_ID" --occupancy-entity "")
+            if [ -n "$OCCUPANCY_ENTITY" ] &&
+                echo "$OUTPUT" | jq -e --arg id "$OCCUPANCY_ENTITY" '.data.verified and .data.occupancy_entity_id == $id' >/dev/null &&
+                echo "$CLEARED" | jq -e '.data.verified and .data.occupancy_entity_id == null' >/dev/null; then
+                pass "area occupancy entity"
+            else
+                fail "area occupancy entity: $OUTPUT $CLEARED"
+            fi
+            run_hab helper template delete "$OCCUPANCY_ENTRY" >/dev/null
+        else
+            pass "area occupancy entity (needs Home Assistant 2027.1 or later)"
+        fi
         run_hab helper template delete "$TEMP_ENTRY" >/dev/null
         run_hab helper template delete "$HUMIDITY_ENTRY" >/dev/null
         run_hab label delete "$AREA_LABEL" --force >/dev/null
