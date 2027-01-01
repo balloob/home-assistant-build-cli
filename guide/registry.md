@@ -22,7 +22,8 @@ Use this topic for registry resources: areas, floors, labels, devices, entities,
 ## Area Metadata
 
 `area update` also supports `--aliases`, `--labels`, `--picture`,
-`--temperature-entity`, and `--humidity-entity`. Aliases and labels accept
+`--temperature-entity`, `--humidity-entity`, and `--occupancy-entity` (Home
+Assistant 2027.1 or later). Aliases and labels accept
 comma-separated or repeated values and replace the entire set. Aliases are
 trimmed and deduplicated. Empty values clear each field; omitted flags preserve
 existing values. Pictures are stored as a URL/path, not uploaded by the command.
@@ -31,11 +32,13 @@ existing values. Pictures are stored as a URL/path, not uploaded by the command.
 hab area update <area_id> --aliases "Kitchen,Cooking area" --labels downstairs --plan --json
 hab area update <area_id> --picture /local/kitchen.jpg --json
 hab area update <area_id> --temperature-entity sensor.kitchen_temperature --humidity-entity sensor.kitchen_humidity --json
+hab area update <area_id> --occupancy-entity binary_sensor.kitchen_occupancy --json
 hab area update <area_id> --aliases "" --labels "" --picture "" --temperature-entity "" --humidity-entity "" --json
 ```
 
 Floor and label IDs are validated before writing. Temperature/humidity assignments
-must reference existing sensor states with the matching device class. Preview
+must reference existing sensor states with the matching device class. An occupancy
+assignment must reference a motion or occupancy binary sensor. Preview
 performs the same checks; an invalid reference prevents the entire update.
 
 ## Discovery Sequence

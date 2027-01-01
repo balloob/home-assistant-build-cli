@@ -38,6 +38,7 @@ func init() {
 			{Name: "picture", ParamKey: "picture", Usage: "Picture URL or path", Type: FlagString},
 			{Name: "temperature-entity", ParamKey: "temperature_entity_id", Usage: "Temperature sensor entity ID", Type: FlagString},
 			{Name: "humidity-entity", ParamKey: "humidity_entity_id", Usage: "Humidity sensor entity ID", Type: FlagString},
+			{Name: "occupancy-entity", ParamKey: "occupancy_entity_id", Usage: "Motion or occupancy binary sensor entity ID (Home Assistant 2027.1+)", Type: FlagString},
 		},
 		ValidateUpdate: validateAreaUpdate,
 		ListFunc: func(ws client.WebSocketAPI) ([]interface{}, error) {

@@ -33,7 +33,7 @@ func TestAreaUpdateFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"aliases", "labels", "picture", "temperature-entity", "humidity-entity"} {
+	for _, flag := range []string{"aliases", "labels", "picture", "temperature-entity", "humidity-entity", "occupancy-entity"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Fatalf("missing --%s", flag)
 		}
