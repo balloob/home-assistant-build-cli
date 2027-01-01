@@ -448,65 +448,15 @@ func (c *WebSocketClient) sendCommandContext(ctx context.Context, cmdType string
 // SubscribeEvents subscribes to Home Assistant events of eventType. Events
 // arrive on the returned channel until the returned function is called.
 func (c *WebSocketClient) SubscribeEvents(eventType string) (<-chan map[string]interface{}, func(), error) {
-	if err := c.requireAuth(); err != nil {
-		return nil, nil, err
-	}
-
 	eventCh := make(chan map[string]interface{}, 10)
-
-	// Register the callback before the subscription is sent, so that no
-	// event that arrives right after the result is lost.
-	c.writeMu.Lock()
-	msgID := c.nextID()
-
-	c.subsMu.Lock()
-	c.subscriptions[msgID] = func(event map[string]interface{}) {
+	msgID, removeSubscription, err := c.subscribe(context.Background(), "subscribe_events", map[string]interface{}{"event_type": eventType}, func(event map[string]interface{}) {
 		select {
 		case eventCh <- event:
 		default:
 		}
-	}
-	c.subsMu.Unlock()
-
-	respCh := make(chan *WSMessage, 1)
-	c.pendingMu.Lock()
-	c.pending[msgID] = respCh
-	c.pendingMu.Unlock()
-
-	writeErr := c.conn.WriteJSON(map[string]interface{}{
-		"id":         msgID,
-		"type":       "subscribe_events",
-		"event_type": eventType,
 	})
-	c.writeMu.Unlock()
-
-	removeSubscription := func() {
-		c.subsMu.Lock()
-		delete(c.subscriptions, msgID)
-		c.subsMu.Unlock()
-	}
-
-	if writeErr != nil {
-		removeSubscription()
-		c.pendingMu.Lock()
-		delete(c.pending, msgID)
-		c.pendingMu.Unlock()
-		return nil, nil, &APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to send command: %s", writeErr), Category: "connection", Retryable: true, Transport: "websocket"}
-	}
-
-	select {
-	case resp := <-respCh:
-		if resp == nil {
-			removeSubscription()
-			return nil, nil, &APIError{Code: ErrCodeConnectionError, Message: "connection closed", Category: "connection", Retryable: true, Transport: "websocket"}
-		}
-		if !resp.Success {
-			removeSubscription()
-			return nil, nil, wsResponseError(resp)
-		}
-	case <-time.After(c.Timeout):
-		removeSubscription()
-		return nil, nil, &APIError{Code: ErrCodeTimeout, Message: "timeout waiting for subscription confirmation", Category: "timeout", Retryable: true, Transport: "websocket"}
+	if err != nil {
+		return nil, nil, err
 	}
 
 	unsubscribe := func() {
@@ -514,6 +464,75 @@ func (c *WebSocketClient) SubscribeEvents(eventType string) (<-chan map[string]i
 		_, _ = c.SendCommand("unsubscribe_events", map[string]interface{}{"subscription": msgID})
 	}
 	return eventCh, unsubscribe, nil
+}
+
+// subscribe sends a command that answers with events and waits until Home
+// Assistant confirms it. callback runs in the receive loop. The returned
+// function stops the callback, but does not tell Home Assistant.
+func (c *WebSocketClient) subscribe(ctx context.Context, cmdType string, params map[string]interface{}, callback func(map[string]interface{})) (int, func(), error) {
+	if err := c.requireAuth(); err != nil {
+		return 0, nil, err
+	}
+
+	// Register the callback before the subscription is sent, so that no
+	// event that arrives right after the result is lost.
+	c.writeMu.Lock()
+	msgID := c.nextID()
+
+	c.subsMu.Lock()
+	c.subscriptions[msgID] = callback
+	c.subsMu.Unlock()
+
+	respCh := make(chan *WSMessage, 1)
+	c.pendingMu.Lock()
+	c.pending[msgID] = respCh
+	c.pendingMu.Unlock()
+
+	msg := map[string]interface{}{"id": msgID, "type": cmdType}
+	for k, v := range params {
+		msg[k] = v
+	}
+	writeErr := c.conn.WriteJSON(msg)
+	c.writeMu.Unlock()
+
+	removeSubscription := func() {
+		c.subsMu.Lock()
+		delete(c.subscriptions, msgID)
+		c.subsMu.Unlock()
+	}
+	fail := func(err error) (int, func(), error) {
+		removeSubscription()
+		c.pendingMu.Lock()
+		delete(c.pending, msgID)
+		c.pendingMu.Unlock()
+		return 0, nil, err
+	}
+
+	if writeErr != nil {
+		return fail(&APIError{Code: ErrCodeConnectionError, Message: fmt.Sprintf("failed to send command: %s", writeErr), Category: "connection", Retryable: true, Transport: "websocket"})
+	}
+
+	var resp *WSMessage
+	select {
+	case <-ctx.Done():
+		return fail(ctx.Err())
+	case resp = <-respCh:
+	case <-c.disconnected:
+		// A confirmation that arrived before the connection closed still counts.
+		select {
+		case resp = <-respCh:
+		default:
+		}
+	case <-time.After(c.Timeout):
+		return fail(&APIError{Code: ErrCodeTimeout, Message: "timeout waiting for subscription confirmation", Category: "timeout", Retryable: true, Transport: "websocket"})
+	}
+	if resp == nil {
+		return fail(&APIError{Code: ErrCodeConnectionError, Message: "connection closed", Category: "connection", Retryable: true, Transport: "websocket"})
+	}
+	if !resp.Success {
+		return fail(wsResponseError(resp))
+	}
+	return msgID, removeSubscription, nil
 }
 
 // wsResponseError converts a failed WSMessage into an *APIError.

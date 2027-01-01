@@ -96,6 +96,7 @@ func reviewedEffect(t *testing.T, path, name string) string {
 		"hab assist pipeline list":            "read",
 		"hab assist pipeline set-preferred":   "write",
 		"hab assist pipeline update":          "write",
+		"hab assist run":                      "write",
 		"hab assist runs get":                 "read",
 		"hab assist runs list":                "read",
 		"hab backup download":                 "read",

@@ -80,6 +80,8 @@ hab assist pipeline set-preferred <pipeline_id>
 hab assist pipeline delete <pipeline_id> --force
 hab assist languages --json
 hab assist devices --json
+hab assist run --sentence "what time is it" --json
+hab assist run <pipeline_id> --audio command.wav --output reply.mp3 --json
 hab assist runs list <pipeline_id> --json
 hab assist runs get <pipeline_id> <pipeline_run_id> --json
 hab assist exposure list --json
@@ -89,6 +91,8 @@ hab assist exposure defaults set conversation --data '{"expose_new":false}'
 ```
 
 Pipeline creation requires `name`, `language`, `conversation_engine`, `conversation_language`, `stt_engine`, `stt_language`, `tts_engine`, `tts_language`, `tts_voice`, `wake_word_entity`, and `wake_word_id`. Set unused speech and wake word fields to `null`. For example, use `homeassistant` as the conversation engine and `en` for both language fields. To reuse a pipeline result as input, remove its `id`. Updates require the same fields as creation. Debug run history is limited to runs retained by Home Assistant.
+
+`hab assist run` runs a pipeline and prints its events. Use it to check speech-to-text (`--audio`, a mono 16-bit PCM WAV file), the conversation agent, and text-to-speech (`--output`, a new file). The agent acts on the sentence, so a run can control devices. Preview with `--plan`. A failed run reports the error of the stage, with the events in the error details.
 
 Exposure assistant IDs are `conversation`, `cloud.alexa`, and `cloud.google_assistant`. The corresponding service must be available.
 
