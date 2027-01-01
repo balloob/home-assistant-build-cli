@@ -16,7 +16,6 @@
 ### Bug fixes
 
 - `hab automation trace` answers NOT_FOUND for an ID that is not an automation instead of an empty list that reads as "never ran"; an automation without recorded runs still returns `[]`.
-- `hab integration options` flows (start/step/get/abort) can be driven against a config entry by ID; `hab helper group update` builds on them.
 
 ## [1.9.0] - 2026-11-22
 

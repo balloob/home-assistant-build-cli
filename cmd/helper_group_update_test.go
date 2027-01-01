@@ -176,6 +176,33 @@ func (f *fakeGroupHA) rest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// An unavailable group has no member list in its state. Treating that as an
+// empty group would make --add drop every saved member.
+func TestHelperGroupUpdateUnavailableGroup(t *testing.T) {
+	fake := &fakeGroupHA{
+		groupEntity: "light.hall",
+		members:     map[string][]string{},
+		entries:     map[string]map[string]any{"G1": {"entry_id": "G1", "domain": "group", "title": "Hall"}},
+		entityEntry: map[string]string{"light.hall": "G1"},
+		applies:     true,
+	}
+	fakeHA(t, fake.ws, fake.rest)
+	helperGroupUpdate = groupUpdateOptions{}
+	helperGroupUpdatePlan, helperGroupUpdateDryRun = false, false
+
+	if _, err := executeRoot(t, "helper", "group", "update", "light.hall", "--add", "light.c"); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.submitted) != 1 || !reflect.DeepEqual(fake.submitted[0]["entities"], []any{"light.a", "light.b", "light.c"}) {
+		t.Fatalf("submitted = %v, want the saved members and the new one", fake.submitted)
+	}
+	if fake.aborted != 1 {
+		t.Fatalf("aborted = %d, want the flow that read the members closed", fake.aborted)
+	}
+}
+
 func TestHelperGroupUpdate(t *testing.T) {
 	fake := &fakeGroupHA{
 		groupEntity: "light.living_room_lights",

@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/home-assistant/hab/client"
 	"github.com/home-assistant/hab/output"
@@ -72,11 +74,13 @@ func runAutomationTrace(cmd *cobra.Command, args []string) error {
 
 	if automationTraceRunID == "" {
 		// An empty list reads as "never ran", but it is also what trace/list
-		// answers for an id that is not an automation at all: the resolver
-		// passes an unknown entity ID through as a config ID. Tell the two
-		// apart the way 'hab automation get' does.
+		// answers for an ID that is not an automation at all.
 		if isEmptyResult(result) {
-			if _, err := rest.GetState(automationID); err != nil {
+			states, err := ws.GetStates()
+			if err != nil {
+				return err
+			}
+			if !hasAutomation(states, automationID, itemID) {
 				return &client.APIError{
 					Code:         client.ErrCodeNotFound,
 					Message:      fmt.Sprintf("No automation %s: there is none, or it is disabled and has no state.", automationID),
@@ -90,6 +94,16 @@ func runAutomationTrace(cmd *cobra.Command, args []string) error {
 	}
 	output.PrintOutputWithContext(result, textMode, "", output.EnvelopeContext{Operation: "trace", ResourceType: "automation"})
 	return nil
+}
+
+// hasAutomation reports whether an automation has the entity ID or the config ID.
+func hasAutomation(states []interface{}, entityID, configID string) bool {
+	return slices.ContainsFunc(states, func(item interface{}) bool {
+		state, _ := item.(map[string]interface{})
+		id, _ := state["entity_id"].(string)
+		attributes, _ := state["attributes"].(map[string]interface{})
+		return id == entityID || (strings.HasPrefix(id, "automation.") && attributes["id"] == configID)
+	})
 }
 
 // isEmptyResult reports a reply that carries no items (null or an empty list).

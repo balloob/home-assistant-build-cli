@@ -151,21 +151,52 @@ func groupOptionsPayload(schema any, members []string, setMembers bool) (map[str
 	return payload, nil
 }
 
-// groupMembers reads a group's current member list from its state.
-func groupMembers(rest client.RestAPI, entityID string) ([]string, error) {
+// groupStateMembers reads a group's current member list from its state. ok is
+// false when the state has no list: an unavailable group does not report one.
+func groupStateMembers(rest client.RestAPI, entityID string) (members []string, ok bool, err error) {
 	state, err := rest.GetState(entityID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read %s; a disabled group cannot be updated: %w", entityID, err)
+		return nil, false, fmt.Errorf("failed to read %s; a disabled group cannot be updated: %w", entityID, err)
 	}
 	attributes, _ := state["attributes"].(map[string]any)
-	raw, _ := attributes["entity_id"].([]any)
-	members := make([]string, 0, len(raw))
-	for _, member := range raw {
-		if id, ok := member.(string); ok {
-			members = append(members, id)
+	raw, ok := attributes["entity_id"].([]any)
+	return stringItems(raw), ok, nil
+}
+
+// groupOptionMembers reads the saved member list from the group's options form
+// and abandons the flow, so nothing changes.
+func groupOptionMembers(rest client.RestAPI, entryID string) ([]string, error) {
+	step, err := rest.ConfigEntryOptionsFlowStart(entryID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the group's options: %w", err)
+	}
+	if flowID, _ := step["flow_id"].(string); flowID != "" {
+		if err := rest.ConfigEntryOptionsFlowAbort(flowID); err != nil {
+			noteWarning("The options flow that read the group's members was not closed.")
 		}
 	}
-	return members, nil
+	fields, _ := step["data_schema"].([]any)
+	for _, item := range fields {
+		field, _ := item.(map[string]any)
+		if field["name"] != "entities" {
+			continue
+		}
+		description, _ := field["description"].(map[string]any)
+		if raw, ok := description["suggested_value"].([]any); ok {
+			return stringItems(raw), nil
+		}
+	}
+	return nil, fmt.Errorf("the group's options do not list its members")
+}
+
+func stringItems(raw []any) []string {
+	items := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if text, ok := item.(string); ok {
+			items = append(items, text)
+		}
+	}
+	return items
 }
 
 // prepareHelperGroupUpdate does the reads a plan and an update both need: the
@@ -188,7 +219,10 @@ func prepareHelperGroupUpdate(entityID string, opts groupUpdateOptions) (entry m
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
-	current, err = groupMembers(rest, entityID)
+	current, ok, err := groupStateMembers(rest, entityID)
+	if err == nil && !ok {
+		current, err = groupOptionMembers(rest, entry["entry_id"].(string))
+	}
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
@@ -232,6 +266,7 @@ func applyHelperGroupUpdate(rest client.RestAPI, entryID string, next []string) 
 			}
 			step, err = rest.ConfigEntryOptionsFlowStep(flowID, payload)
 			if err != nil {
+				abort(flowID)
 				return fmt.Errorf("failed to submit the options form: %w", err)
 			}
 		default:
@@ -252,7 +287,7 @@ var groupUpdateVerifyAttempts = 10
 // members; the entry updates first and the entity follows.
 func waitGroupMembers(rest client.RestAPI, entityID string, want []string) (observed []string, ok bool) {
 	for attempt := 0; attempt < groupUpdateVerifyAttempts; attempt++ {
-		if current, err := groupMembers(rest, entityID); err == nil {
+		if current, found, err := groupStateMembers(rest, entityID); err == nil && found {
 			observed = current
 			if slices.Equal(current, want) {
 				return current, true
