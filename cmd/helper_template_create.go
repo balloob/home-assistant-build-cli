@@ -265,6 +265,7 @@ func runTemplateCreate(cmd *cobra.Command, args []string) error {
 		delete(formData, "temperature")
 		formData["temperature_kelvin"] = tplOpts.Temperature
 	}
+	nestSections(menuResult, formData)
 
 	finalResult, err := rest.ConfigFlowStep(flowID, formData)
 	if err != nil {
@@ -285,11 +286,38 @@ func runTemplateCreate(cmd *cobra.Command, args []string) error {
 func offersKelvinTemperature(form map[string]any) bool {
 	fields, _ := form["data_schema"].([]any)
 	for _, field := range fields {
-		if item, ok := field.(map[string]any); ok && item["name"] == "temperature_kelvin" {
+		item, _ := field.(map[string]any)
+		if item["name"] == "temperature_kelvin" || offersKelvinTemperature(map[string]any{"data_schema": item["schema"]}) {
 			return true
 		}
 	}
 	return false
+}
+
+// nestSections moves the values in data into the form sections that hold their
+// fields. Forms before Home Assistant 2027.1 have these fields at the top level.
+func nestSections(form, data map[string]any) {
+	fields, _ := form["data_schema"].([]any)
+	for _, field := range fields {
+		section, _ := field.(map[string]any)
+		if section["type"] != "expandable" {
+			continue
+		}
+		name, _ := section["name"].(string)
+		sectionFields, _ := section["schema"].([]any)
+		nested := map[string]any{}
+		for _, sectionField := range sectionFields {
+			item, _ := sectionField.(map[string]any)
+			key, _ := item["name"].(string)
+			if value, ok := data[key]; ok {
+				nested[key] = value
+				delete(data, key)
+			}
+		}
+		if len(nested) > 0 {
+			data[name] = nested
+		}
+	}
 }
 
 func buildOptionsTemplate(options []string) string {

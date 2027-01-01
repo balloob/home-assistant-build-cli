@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"encoding/json"
+	"reflect"
 	"sort"
 	"testing"
 )
@@ -66,5 +68,40 @@ func TestTemplateFormBuildersUseCoreKeys(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+func TestNestSections(t *testing.T) {
+	var sections, flat map[string]any
+	if err := json.Unmarshal([]byte(`{"data_schema":[
+		{"name":"name"},{"name":"turn_on"},
+		{"name":"brightness_options","type":"expandable","schema":[{"name":"level"},{"name":"set_level"}]},
+		{"name":"color_temperature_options","type":"expandable","schema":[{"name":"temperature_kelvin"}]},
+		{"name":"additional_options","type":"expandable","schema":[{"name":"availability"}]}]}`), &sections); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"data_schema":[{"name":"name"},{"name":"level"}]}`), &flat); err != nil {
+		t.Fatal(err)
+	}
+
+	if !offersKelvinTemperature(sections) || offersKelvinTemperature(flat) {
+		t.Error("offersKelvinTemperature must find the field only in the form that has it")
+	}
+
+	data := map[string]any{"name": "Lamp", "level": "{{ 1 }}", "temperature_kelvin": "{{ 3000 }}"}
+	nestSections(sections, data)
+	want := map[string]any{
+		"name":                      "Lamp",
+		"brightness_options":        map[string]any{"level": "{{ 1 }}"},
+		"color_temperature_options": map[string]any{"temperature_kelvin": "{{ 3000 }}"},
+	}
+	if !reflect.DeepEqual(data, want) {
+		t.Errorf("sections: got %v, want %v", data, want)
+	}
+
+	data = map[string]any{"name": "Lamp", "level": "{{ 1 }}"}
+	nestSections(flat, data)
+	if want := map[string]any{"name": "Lamp", "level": "{{ 1 }}"}; !reflect.DeepEqual(data, want) {
+		t.Errorf("flat form: got %v, want %v", data, want)
 	}
 }
