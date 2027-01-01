@@ -109,7 +109,7 @@ hab statistics clear --data '{"statistic_ids":["sensor.retired"]}' --force
 hab statistics refresh-issues
 ```
 
-Query periods are `5minute`, `hour`, `day`, `week`, `month`, and `year`. Optional fields include `end_time`, `units`, and `types`. A summary accepts one of `fixed_period`, `calendar`, or `rolling_window`. Unit metadata and sum corrections require their unit field, including an explicit `null` for unitless statistics. Use `validate` to inspect issues after a correction. Clearing without a time range removes all statistics for the selected IDs. There is no undo.
+Query periods are `5minute`, `hour`, `day`, `week`, `month`, and `year`. Optional fields include `end_time`, `units`, and `types`. A summary accepts one of `fixed_period`, `calendar`, or `rolling_window`. Unit metadata corrections require `unit_class` and `unit_of_measurement`. Sum corrections require `adjustment_unit_of_measurement`. Use an explicit `null` for statistics without a unit or unit class. Use `validate` to inspect issues after a correction. Clearing without a time range removes all statistics for the selected IDs. There is no undo.
 
 ## Apps, host, network, and storage
 
