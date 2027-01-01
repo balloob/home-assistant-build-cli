@@ -44,6 +44,10 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          # The runner's gcc targets x86-64-v3, which crashes on CPUs without AVX.
+          # Keep cgo: without it, Go cannot look up .local names. Only the
+          # native linux/amd64 build uses cgo.
+          CC: gcc -march=x86-64
         run: |
           go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" -o hab-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }} .
 
