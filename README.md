@@ -295,9 +295,10 @@ hab action call light.turn_on --entity light.living_room
 hab action call climate.set_temperature --entity climate.living_room --data '{"temperature": 22}'
 hab action call weather.get_forecasts --entity weather.home --data '{"type":"daily"}' --return-response
 hab action call light.turn_off --area living_room
+hab action call conversation.process --data '{"text":"Is a window open?"}' --return-response --timeout 2m
 ```
 
-Flags accepted by `hab action call` include `--action`, `--entity`, `--entity-id`, `--area`, `--area-id`, `--data`, and `--return-response`.
+Flags accepted by `hab action call` include `--action`, `--entity`, `--entity-id`, `--area`, `--area-id`, `--data`, `--return-response`, and `--timeout` (default 30s).
 
 ### Automations
 
