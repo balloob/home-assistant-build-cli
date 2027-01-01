@@ -446,9 +446,10 @@ func ensureDomainPrefix(id, domain string) string {
 
 // deleteHelperByEntityOrEntryID deletes a helper by entity_id, helper ID, or
 // config_entry_id. Storage-based helpers (input_boolean, counter, …) are
-// deleted via the WS helper/delete command; config-entry-based helpers (group)
-// are deleted via the config entry API. This orchestration logic was moved
-// from the client package to keep domain policy in cmd/.
+// deleted via the WS helper/delete command; config-entry-based helpers (group,
+// template, …) are deleted via the config entry API after resolveHelperConfigEntry
+// has confirmed the entry really is a helper of that type. This orchestration
+// logic was moved from the client package to keep domain policy in cmd/.
 func deleteHelperByEntityOrEntryID(ws client.WebSocketAPI, id, helperType string) error {
 	isEntityID := strings.Contains(id, ".")
 
@@ -463,26 +464,87 @@ func deleteHelperByEntityOrEntryID(ws client.WebSocketAPI, id, helperType string
 		return ws.HelperDelete(helperType, helperID)
 	}
 
-	// Config-entry-based helpers (e.g. group): resolve to config_entry_id
-	var entryID string
-	if isEntityID {
-		resolved, err := ws.ResolveEntityToConfigEntry(id)
-		if err != nil {
-			return fmt.Errorf("failed to resolve entity_id: %w", err)
-		}
-		if resolved == "" {
-			return fmt.Errorf("entity %s does not have a config entry", id)
-		}
-		entryID = resolved
-	} else {
-		entryID = id
+	// Config-entry-based helpers: the entry's integration decides, not the entity's domain.
+	entry, err := resolveHelperConfigEntry(ws, id, helperType)
+	if err != nil {
+		return err
 	}
 
 	rest, err := getRESTClient()
 	if err != nil {
 		return err
 	}
-	return rest.ConfigEntryDelete(entryID)
+	return rest.ConfigEntryDelete(entry["entry_id"].(string))
+}
+
+// helperConfigEntryExtras are config-entry helpers that Home Assistant's own
+// helper UI creates but hab cannot create yet, so helperTypeRegistry does not
+// list them. Everything else that is a helper config entry is a config-flow
+// entry in the registry (group, template, threshold, derivative, min_max,
+// statistics, utility_meter, integration, local_calendar, local_todo).
+var helperConfigEntryExtras = map[string]bool{
+	"bayesian":           true,
+	"filter":             true,
+	"generic_hygrostat":  true,
+	"generic_thermostat": true,
+	"random":             true,
+	"switch_as_x":        true,
+	"trend":              true,
+}
+
+// isHelperConfigEntryDomain reports whether a config-entry integration domain
+// is a helper integration.
+func isHelperConfigEntryDomain(domain string) bool {
+	if helperConfigEntryExtras[domain] {
+		return true
+	}
+	for _, def := range helperTypeRegistry {
+		if def.Category == HelperCategoryConfigFlow && def.TypeName == domain {
+			return true
+		}
+	}
+	return false
+}
+
+// helperEntryResolver is the slice of the WebSocket client that resolves an
+// entity to the config entry that owns it.
+type helperEntryResolver interface {
+	ResolveEntityToConfigEntry(entityID string) (string, error)
+	ConfigEntryGet(entryID string) (map[string]interface{}, error)
+}
+
+// resolveHelperConfigEntry returns the config entry behind a helper, given its
+// entity ID or its entry ID. wantDomain is "" to accept any helper integration,
+// or the one integration a typed helper command expects. An entity or entry
+// that belongs to another integration is an error naming it, so a light on a
+// Zigbee device is never deleted as if it were a light group.
+func resolveHelperConfigEntry(ws helperEntryResolver, id, wantDomain string) (map[string]interface{}, error) {
+	entryID := id
+	if strings.Contains(id, ".") {
+		resolved, err := ws.ResolveEntityToConfigEntry(id)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve entity_id: %w", err)
+		}
+		if resolved == "" {
+			return nil, fmt.Errorf("entity %s does not have a config entry", id)
+		}
+		entryID = resolved
+	}
+	entry, err := ws.ConfigEntryGet(entryID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config entry %s: %w", entryID, err)
+	}
+	domain, _ := entry["domain"].(string)
+	if wantDomain != "" && domain != wantDomain {
+		return nil, fmt.Errorf("%s belongs to the %s integration (config entry %s), not a %s helper", id, domain, entryID, wantDomain)
+	}
+	if wantDomain == "" && !isHelperConfigEntryDomain(domain) {
+		return nil, fmt.Errorf("%s belongs to the %s integration (config entry %s), which is not a helper; to remove an integration use 'hab integration delete --plan %s'", id, domain, entryID, entryID)
+	}
+	if serverID, _ := entry["entry_id"].(string); serverID == "" {
+		entry["entry_id"] = entryID
+	}
+	return entry, nil
 }
 
 // ---------------------------------------------------------------------------

@@ -298,11 +298,23 @@ run_misc_tests() {
         fail "backup create: $OUTPUT"
     fi
 
+    # Test: backup create --full --plan (the scope without writing; a real full
+    # backup is too slow for this suite)
+    log_test "backup create --full --plan"
+    OUTPUT=$(run_hab_optional backup create --full --plan)
+    if echo "$OUTPUT" | jq -e '.success == true and .data.target.type == "full" and .data.target.addons == "all"' > /dev/null 2>&1; then
+        pass "backup create --full --plan"
+    elif echo "$OUTPUT" | jq -e '.success == false' > /dev/null 2>&1; then
+        pass "backup create --full --plan (not supported by server)"
+    else
+        fail "backup create --full --plan: $OUTPUT"
+    fi
+
     if [ -n "$BACKUP_ID" ]; then
-        # Test: backup get
+        # Test: backup get (carries app_count, folder_count and type)
         log_test "backup get"
         OUTPUT=$(run_hab backup get "$BACKUP_ID")
-        if echo "$OUTPUT" | jq -e '.success == true' > /dev/null 2>&1; then
+        if echo "$OUTPUT" | jq -e '.success == true and (.data.app_count | type) == "number" and (.data.folder_count | type) == "number" and (.data.type | type) == "string"' > /dev/null 2>&1; then
             pass "backup get"
         else
             fail "backup get: $OUTPUT"

@@ -39,6 +39,13 @@ hab helper statistics create "Temp Average" --entity sensor.temperature --charac
 hab helper statistics list --json
 ```
 
+Change a group's members with `update`. The group keeps its entity ID and its other options. `--members` replaces the list; `--add` and `--remove` change it.
+
+```bash
+hab helper group update light.living_room_lights --add light.lamp --plan
+hab helper group update light.living_room_lights --remove light.lamp --json
+```
+
 ## Deletion and Verification
 
 ```bash

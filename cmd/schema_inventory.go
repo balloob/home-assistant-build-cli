@@ -322,5 +322,6 @@ esphome validate`,
 		result["hab helper "+helper+" create"] = "object"
 		result["hab helper "+helper+" delete"] = "object"
 	}
+	result["hab helper group update"] = "object"
 	return result
 }

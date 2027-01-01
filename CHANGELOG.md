@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `hab helper group update` changes a group helper's member list through the group integration's options flow, so the entity ID and config entry survive (`--members`, `--add`, `--remove`, `--plan`; saved and verified are reported separately).
+- `hab backup create --full` includes every add-on and every folder; `--addons` and `--folders` name specific ones. Without a scope flag the backup holds the configuration only, as before.
+- `hab backup get` reports `app_count`, `folder_count` and `type` next to the add-on and folder lists. `type` is judged by content (the configuration, every installed add-on and every folder), because the Supervisor labels a backup by the API path it came through and Home Assistant always uses the partial one; that label is shown beside as `supervisor_type`.
+- `hab backup create` and `hab backup restore` wait up to `--timeout` (default 30m) instead of the client's usual 30 s, for Home Assistant versions whose request runs until the work is finished; one that outlives the wait is reported as still running, not failed. Where the reply names a background job, the message says so.
+
+### Changed
+
+- `hab helper delete` accepts every config-entry helper (thermostat, switch as X, ...) whatever the entity's domain, and refuses an entity whose config entry is not a helper, naming its integration. The typed helper deletes get the same check.
+
+### Bug fixes
+
+- `hab automation trace` answers NOT_FOUND for an ID that is not an automation instead of an empty list that reads as "never ran"; an automation without recorded runs still returns `[]`.
+
 ## [1.9.0] - 2026-11-22
 
 ### App management

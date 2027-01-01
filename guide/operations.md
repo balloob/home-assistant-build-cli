@@ -21,7 +21,7 @@ Use this topic for system operations such as backups, health checks, diagnostics
 
 ## Mutation Pattern
 
-- Create/verify backup before risky changes.
+- Create/verify backup before risky changes. `hab backup create` saves the configuration only; `--full` also saves every app and folder. The backup runs in the background, so check it with `hab backup list --json` and `hab backup get <backup_id> --json`.
 - Apply one operation at a time and re-check health.
 - Track ignored repairs and revisit them intentionally.
 
