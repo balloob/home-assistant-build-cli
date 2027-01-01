@@ -18,6 +18,7 @@ Use this guide to drive `hab` effectively from an LLM or other automation.
 2. `hab overview --json`
 3. `hab entity search <query> --json`
 4. `hab action docs <domain.action> --json`
+5. `hab mcp list --search <words> --json` when no `hab` command covers the task
 
 ## Mutation Pattern
 
@@ -59,4 +60,4 @@ hab entity list --domain light --json
 
 For Supervisor apps, use `hab guide apps`.
 
-Use `hab guide management` for integration and repair flows, Assist, statistics, app administration, host and network settings, mounts, credentials, archive transfers, core settings, and media.
+Use `hab guide management` for integration and repair flows, Assist, statistics, app administration, host and network settings, mounts, credentials, archive transfers, core settings, media, and MCP tools.
